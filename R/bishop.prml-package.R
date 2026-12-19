@@ -11,6 +11,7 @@
 #'
 #' @section Tutorials:
 #' \itemize{
+#'   \item \strong{Introduction} (introduction): Chapter 1 --- polynomial curve fitting, over-fitting, regularization, more data, the curse of dimensionality
 #' }
 #'
 #' @section Running Tutorials:

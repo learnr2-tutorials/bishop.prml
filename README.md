@@ -61,5 +61,6 @@ the package name.
     learnr2::run_tutorial(name = "introduction",
                          package = "bishop.prml")
 
-The tutorials are being written, one per chapter, in the book’s order.
-Each is listed here when it is added.
+The tutorials are being written, one per chapter, in the book's order. Each is listed here when it is added.
+
+- *Introduction* ("introduction"). Chapter 1: polynomial curve fitting on noisy sine data, implemented with matrix algebra and checked against `lm()`, and the curse of dimensionality. The first topic finds that ten points over-fit past M = 3, while a ridge penalty or 100 points keeps even M = 9 near the noise floor. The second finds that, as the dimension grows, Gaussian draws move out to a thin shell at radius √D, far from the mode. <!-- 1 -->

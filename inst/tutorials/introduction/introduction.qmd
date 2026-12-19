@@ -1,0 +1,1156 @@
+---
+title: "Introduction"
+subtitle: "Polynomial curve fitting, over-fitting, regularization, and the curse of dimensionality."
+format: live-html
+engine: knitr
+toc: true
+toc-depth: 2
+learnr2:
+  ordering: 1
+---
+
+{{< include _extensions/r-wasm/live/_knitr.qmd >}}
+
+```{r}
+#| label: setup
+#| include: false
+library(tidyverse)
+knitr::opts_chunk$set(out.width = "90%")
+```
+
+## Student Information
+
+```{r}
+#| label: student-information-1
+#| echo: false
+learnr2::student_info()
+```
+
+## Introduction
+
+This tutorial covers Chapter 1: Introduction from [*Pattern Recognition and Machine Learning*](https://www.microsoft.com/en-us/research/people/cmbishop/prml-book/) by Christopher M. Bishop. You will fit polynomials of rising order to noisy data from a sine curve, watch training error and test error part ways as the model over-fits, rein in the over-fitting with more data and with a penalty on the coefficients, and see where random points land in spaces of many dimensions.
+
+### Exercise 1
+
+You should be doing this tutorial in a repo named `introduction`. If you are not, create one and then connect to it.
+
+Create a new file, `analysis.qmd`, with the title `"Introduction"` and your name as the author. In a bash Terminal, render it:
+
+```bash
+quarto render analysis.qmd
+```
+
+Open `analysis.html` with Live Server (right-click it in the Explorer → **Open with Live Server**) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to "Render" when we want you to take these steps.
+
+Create a `.gitignore` with `analysis_files` followed by a blank line. Commit and push. Use AI however you like.
+
+If `show_file()` fails, it is probably because you have not yet loaded `library(learnr2)` in the R Terminal.
+
+In the R Terminal, run `show_file(".gitignore")`. CP/CR.
+
+```{r}
+#| label: introduction-1
+#| echo: false
+learnr2::question(
+  "You should be doing this tutorial in a repo named introduction. If you are not, create one and then connect to it. Create a new file, analysis.qmd, with the title \"Introduction\" and your name as the author. In a bash Terminal, render it: quarto render analysis.qmd Open analysis.html with Live Server (right-click it in the Explorer → Open with Live Server) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to \"Render\" when we want you to take these steps. Create a .gitignore with analysis_files followed by a blank line. Commit and push. Use AI however you like. If show_file() fails, it is probably because you have not yet loaded library(learnr2) in the R Terminal. In the R Terminal, run show_file(\".gitignore\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_files
+```
+
+###
+
+Pattern recognition, in Bishop's sense, means letting a computer program find the regularities in a set of data on its own, and then using them to act, for instance by sorting new cases into classes. His first illustration is reading handwritten digits, where each 28 by 28 pixel image becomes a vector of 784 numbers.
+
+### Exercise 2
+
+Add a chunk to `analysis.qmd` that loads the **[tidyverse](https://www.tidyverse.org/)**, with `#| message: false` so the startup messages stay out of the rendered page. Add `execute: echo: false` to the YAML header. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: introduction-2
+#| echo: false
+learnr2::question(
+  "Add a chunk to analysis.qmd that loads the tidyverse, with #| message: false so the startup messages stay out of the rendered page. Add execute: echo: false to the YAML header. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+library(tidyverse)
+```
+
+###
+
+When each input in the training data comes with a known target, the problem is *supervised*: *classification* if the target is one of a few categories, *regression* if it is a continuous number. With inputs alone the problem is *unsupervised*, such as finding clusters, while *reinforcement learning* discovers good actions by trial and error, guided only by rewards.
+
+## Polynomial curve fitting
+
+The chapter's running example is a regression problem: predict a target $t$ from an input $x$, given a handful of noisy observations. You will fit polynomials to it, from a constant up to order $M = 9$, and judge each one on data it has not seen.
+
+### Exercise 1
+
+Add a chunk with a function, `make_data()`, that takes a number of points `N` and returns a tibble with two columns: `x`, holding `N` values spaced evenly from 0 to 1, and `t`, holding $\sin(2\pi x)$ plus Gaussian noise with standard deviation 0.3. Then set the seed to 1 and use `make_data()` to make `train`, with 10 points. Print `train`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: polynomial-curve-fitting-1
+#| echo: false
+learnr2::question(
+  "Add a chunk with a function, make_data(), that takes a number of points N and returns a tibble with two columns: x, holding N values spaced evenly from 0 to 1, and t, holding sin(2 pi x) plus Gaussian noise with standard deviation 0.3. Then set the seed to 1 and use make_data() to make train, with 10 points. Print train. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: polynomial-curve-fitting-1-answer
+#| echo: true
+make_data <- function(N) {
+  tibble(x = seq(0, 1, length.out = N),
+         t = sin(2 * pi * x) + rnorm(N, sd = 0.3))
+}
+
+set.seed(1)
+train <- make_data(10)
+
+train
+```
+
+###
+
+The book generates its running example this way, with noise of standard deviation 0.3 (its Appendix A gives the recipe). Because we made the data ourselves, we know the true curve that any fitted model should recover, which is never the case with real data.
+
+### Exercise 2
+
+In that chunk, after making `train`, use `make_data()` to make `test`, with 100 points. Print `test` instead of `train`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: polynomial-curve-fitting-2
+#| echo: false
+learnr2::question(
+  "In that chunk, after making train, use make_data() to make test, with 100 points. Print test instead of train. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: polynomial-curve-fitting-2-answer
+#| echo: true
+make_data <- function(N) {
+  tibble(x = seq(0, 1, length.out = N),
+         t = sin(2 * pi * x) + rnorm(N, sd = 0.3))
+}
+
+set.seed(1)
+train <- make_data(10)
+test <- make_data(100)
+
+test
+```
+
+###
+
+The test set follows the training set's recipe, with ten times as many points and fresh noise. What matters is *generalization*, how well a model predicts targets for inputs it was not trained on, and the test set is where you measure it.
+
+### Exercise 3
+
+Add a new chunk that plots the 10 points of `train`, with `x` on the x-axis and `t` on the y-axis, and draws the true curve, $\sin(2\pi x)$, through them. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: polynomial-curve-fitting-3
+#| echo: false
+learnr2::question(
+  "Add a new chunk that plots the 10 points of train, with x on the x-axis and t on the y-axis, and draws the true curve, sin(2 pi x), through them. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: polynomial-curve-fitting-3-answer
+#| echo: true
+#| fig-alt: "Scatterplot of the 10 training points, t on the y-axis against x from 0 to 1 on the x-axis, with the curve sin(2 pi x) drawn through them. The points follow the curve's rise and fall but scatter above and below it."
+ggplot(train, aes(x = x, y = t)) +
+  geom_point() +
+  geom_function(fun = \(x) sin(2 * pi * x))
+```
+
+###
+
+The point at $x = 0.333$ sits 0.48 above the curve, and the one at $x = 0.222$ sits 0.25 below it. A model sees only the points, never the curve, so its job is to recover $\sin(2\pi x)$ from them well enough to predict $t$ at new values of $x$.
+
+### Exercise 4
+
+A polynomial of order $M$ is $y(x, \mathbf{w}) = w_0 + w_1 x + w_2 x^2 + \dots + w_M x^M$ (the book's (1.1)). Fitting it means choosing the coefficients $\mathbf{w}$ that make the sum-of-squares error, $E(\mathbf{w}) = \frac{1}{2}\sum_{n=1}^{N} \{y(x_n, \mathbf{w}) - t_n\}^2$ (the book's (1.2)), as small as possible.
+
+Replace the code in that chunk so that it fits a cubic, $M = 3$, to `train` with matrix algebra: build the matrix whose columns are `x` raised to the powers 0 through 3, then solve the normal equations for $\mathbf{w}$. Print $\mathbf{w}$. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: polynomial-curve-fitting-4
+#| echo: false
+learnr2::question(
+  "A polynomial of order M is y(x, w) = w_0 + w_1 x + w_2 x^2 + ... + w_M x^M (the book's (1.1)). Fitting it means choosing the coefficients w that make the sum-of-squares error, E(w) = 1/2 times the sum over n of (y(x_n, w) - t_n)^2 (the book's (1.2)), as small as possible. Replace the code in that chunk so that it fits a cubic, M = 3, to train with matrix algebra: build the matrix whose columns are x raised to the powers 0 through 3, then solve the normal equations for w. Print w. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: polynomial-curve-fitting-4-answer
+#| echo: true
+X <- outer(train$x, 0:3, `^`)
+
+solve(t(X) %*% X, t(X) %*% train$t)
+```
+
+###
+
+$E(\mathbf{w})$ is a quadratic function of the coefficients, so setting its derivatives to zero gives a set of linear equations with exactly one solution, which a single call to a linear solver finds. The cubic curves in $x$ but is linear in $\mathbf{w}$, and models that are linear in their parameters fill the book's Chapters 3 and 4.
+
+### Exercise 5
+
+Replace the code in that chunk so that it fits the same cubic to `train` with `lm()` and prints the coefficients. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: polynomial-curve-fitting-5
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk so that it fits the same cubic to train with lm() and prints the coefficients. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: polynomial-curve-fitting-5-answer
+#| echo: true
+lm(t ~ poly(x, 3, raw = TRUE), data = train) |>
+  coef()
+```
+
+###
+
+The four coefficients match yours to every printed digit, from -0.2025843 to 21.1211075. When the noise is Gaussian, minimizing the sum of squares gives the same $\mathbf{w}$ as maximizing the likelihood (the book's Section 1.2.5), so both answers are maximum likelihood estimates.
+
+### Exercise 6
+
+Replace the code in that chunk with a function, `fit_poly()`, that takes a tibble of training data and an order `M` and returns the coefficients that minimize $E(\mathbf{w})$, found as in Exercise 4. Below the function, use it to make a table of the coefficients fitted to `train` for $M = 0, 1, 3,$ and $9$, with one row per coefficient and one column per order. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: polynomial-curve-fitting-6
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk with a function, fit_poly(), that takes a tibble of training data and an order M and returns the coefficients that minimize E(w), found as in Exercise 4. Below the function, use it to make a table of the coefficients fitted to train for M = 0, 1, 3, and 9, with one row per coefficient and one column per order. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: polynomial-curve-fitting-6-answer
+#| echo: true
+fit_poly <- function(data, M) {
+  X <- outer(data$x, 0:M, `^`)
+  solve(t(X) %*% X, t(X) %*% data$t)[, 1]
+}
+
+tibble(M = c(0, 1, 3, 9)) |>
+  mutate(w = map(M, \(M) fit_poly(train, M))) |>
+  unnest_longer(w, indices_to = "j") |>
+  mutate(j = j - 1) |>
+  pivot_wider(names_from = M, names_prefix = "M = ", values_from = w)
+```
+
+###
+
+The coefficients balloon as $M$ grows: at $M = 9$ they reach -87,944, enormous terms of opposite sign that cancel so the curve can pass through every point. `lm()` reports -87,932 for that coefficient, because it uses a QR decomposition, while the normal equations magnify rounding errors when the columns of the matrix are as alike as $x^8$ and $x^9$.
+
+### Exercise 7
+
+The root-mean-square error, $E_{\text{RMS}} = \sqrt{2E(\mathbf{w}^\star)/N}$ (the book's (1.3)), is the square root of the mean squared difference between prediction and target, in the same units as $t$.
+
+Keep `fit_poly()`. Add a function, `rms()`, that takes coefficients and a tibble and returns the RMS error of the polynomial's predictions for that tibble. Replace the table with one that shows, for each $M$ from 0 to 9, the RMS error of the polynomial fitted to `train`, both on `train` and on `test`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: polynomial-curve-fitting-7
+#| echo: false
+learnr2::question(
+  "The root-mean-square error, E_RMS = sqrt(2 E(w*) / N) (the book's (1.3)), is the square root of the mean squared difference between prediction and target, in the same units as t. Keep fit_poly(). Add a function, rms(), that takes coefficients and a tibble and returns the RMS error of the polynomial's predictions for that tibble. Replace the table with one that shows, for each M from 0 to 9, the RMS error of the polynomial fitted to train, both on train and on test. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: polynomial-curve-fitting-7-answer
+#| echo: true
+fit_poly <- function(data, M) {
+  X <- outer(data$x, 0:M, `^`)
+  solve(t(X) %*% X, t(X) %*% data$t)[, 1]
+}
+
+rms <- function(w, data) {
+  X <- outer(data$x, seq_along(w) - 1, `^`)
+  sqrt(mean((X %*% w - data$t)^2))
+}
+
+tibble(M = 0:9) |>
+  mutate(w = map(M, \(M) fit_poly(train, M)),
+         train_rms = map_dbl(w, \(w) rms(w, train)),
+         test_rms = map_dbl(w, \(w) rms(w, test))) |>
+  select(-w)
+```
+
+###
+
+Training error falls with every added coefficient until it is essentially zero at $M = 9$, where ten coefficients can thread ten points, but test error is lowest at $M = 3$, 0.292, and climbs to 0.451 at $M = 9$. A model that fits its training data ever more closely while predicting new data worse is *over-fitting*: the extra flexibility is spent on the noise.
+
+### Exercise 8
+
+Keep both functions. Replace the table with code that sets the seed to 1, uses `make_data()` to make `train_100`, with 100 points, and then shows the training and test RMS errors of the $M = 9$ polynomial fitted to `train` and fitted to `train_100`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: polynomial-curve-fitting-8
+#| echo: false
+learnr2::question(
+  "Keep both functions. Replace the table with code that sets the seed to 1, uses make_data() to make train_100, with 100 points, and then shows the training and test RMS errors of the M = 9 polynomial fitted to train and fitted to train_100. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: polynomial-curve-fitting-8-answer
+#| echo: true
+fit_poly <- function(data, M) {
+  X <- outer(data$x, 0:M, `^`)
+  solve(t(X) %*% X, t(X) %*% data$t)[, 1]
+}
+
+rms <- function(w, data) {
+  X <- outer(data$x, seq_along(w) - 1, `^`)
+  sqrt(mean((X %*% w - data$t)^2))
+}
+
+set.seed(1)
+train_100 <- make_data(100)
+
+tibble(N = c(10, 100), data = list(train, train_100)) |>
+  mutate(w = map(data, \(data) fit_poly(data, 9)),
+         train_rms = map2_dbl(w, data, rms),
+         test_rms = map_dbl(w, \(w) rms(w, test))) |>
+  select(N, train_rms, test_rms)
+```
+
+###
+
+With 100 points, the $M = 9$ polynomial no longer chases the noise: its test RMS drops from 0.451 to 0.300, and its training RMS, 0.257, is near the true noise level of 0.3. Training RMS is the maximum likelihood estimate of the noise's standard deviation (the book's (1.63)), and with 10 points it falls to zero, an extreme case of the downward bias that the book blames for over-fitting.
+
+### Exercise 9
+
+Regularization adds a penalty on the size of the coefficients to the error: $\widetilde{E}(\mathbf{w}) = \frac{1}{2}\sum_{n=1}^{N} \{y(x_n, \mathbf{w}) - t_n\}^2 + \frac{\lambda}{2}\|\mathbf{w}\|^2$ (the book's (1.4)), where $\|\mathbf{w}\|^2$ is the sum of the squared coefficients.
+
+Give `fit_poly()` a third argument, `lambda`, with a default of 0, so that it minimizes this penalized error. Keep `rms()`, and replace the rest of the chunk with a table of the $M = 9$ coefficients fitted to `train` for $\ln \lambda = -\infty$ (no penalty), $-18$, and $0$, with one row per coefficient. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: polynomial-curve-fitting-9
+#| echo: false
+learnr2::question(
+  "Regularization adds a penalty on the size of the coefficients to the error: E~(w) = 1/2 times the sum over n of (y(x_n, w) - t_n)^2, plus lambda/2 times ||w||^2 (the book's (1.4)), where ||w||^2 is the sum of the squared coefficients. Give fit_poly() a third argument, lambda, with a default of 0, so that it minimizes this penalized error. Keep rms(), and replace the rest of the chunk with a table of the M = 9 coefficients fitted to train for ln lambda = -Inf (no penalty), -18, and 0, with one row per coefficient. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: polynomial-curve-fitting-9-answer
+#| echo: true
+fit_poly <- function(data, M, lambda = 0) {
+  X <- outer(data$x, 0:M, `^`)
+  solve(t(X) %*% X + lambda * diag(M + 1), t(X) %*% data$t)[, 1]
+}
+
+rms <- function(w, data) {
+  X <- outer(data$x, seq_along(w) - 1, `^`)
+  sqrt(mean((X %*% w - data$t)^2))
+}
+
+tibble(ln_lambda = c(-Inf, -18, 0)) |>
+  mutate(w = map(ln_lambda, \(l) fit_poly(train, 9, exp(l)))) |>
+  unnest_longer(w, indices_to = "j") |>
+  mutate(j = j - 1) |>
+  pivot_wider(names_from = ln_lambda, names_prefix = "ln_lambda = ",
+              values_from = w)
+```
+
+###
+
+A penalty of $\ln \lambda = -18$, a $\lambda$ of about 0.000000015, already cuts the largest coefficient from -87,944 to -630, and $\ln \lambda = 0$ leaves none larger than 0.4 in size. Statisticians call such penalties *shrinkage* and this squared one *ridge regression*, while in neural networks it goes by *weight decay*.
+
+### Exercise 10
+
+Keep both functions. Replace the table with one that shows the training and test RMS errors of the $M = 9$ polynomial fitted to `train`, for $\ln \lambda$ from $-35$ to $0$ in steps of 5. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: polynomial-curve-fitting-10
+#| echo: false
+learnr2::question(
+  "Keep both functions. Replace the table with one that shows the training and test RMS errors of the M = 9 polynomial fitted to train, for ln lambda from -35 to 0 in steps of 5. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: polynomial-curve-fitting-10-answer
+#| echo: true
+fit_poly <- function(data, M, lambda = 0) {
+  X <- outer(data$x, 0:M, `^`)
+  solve(t(X) %*% X + lambda * diag(M + 1), t(X) %*% data$t)[, 1]
+}
+
+rms <- function(w, data) {
+  X <- outer(data$x, seq_along(w) - 1, `^`)
+  sqrt(mean((X %*% w - data$t)^2))
+}
+
+tibble(ln_lambda = seq(-35, 0, by = 5)) |>
+  mutate(w = map(ln_lambda, \(l) fit_poly(train, 9, exp(l))),
+         train_rms = map_dbl(w, \(w) rms(w, train)),
+         test_rms = map_dbl(w, \(w) rms(w, test))) |>
+  select(-w)
+```
+
+###
+
+Test error is lowest at $\ln \lambda = -10$, 0.295, so $\lambda$ now controls how complex the model effectively is, as $M$ did before. Choosing $\lambda$ by its test error spends the data meant to judge the model, so in practice you hold out a separate *validation set*, or use *cross-validation*, which takes turns holding out each part of the data (the book's Section 1.3).
+
+### Exercise 11
+
+Keep both functions. Replace the table with code that sets the seed to 1, makes `train_100` as in Exercise 8, and then makes `results`: the test RMS error, for each $M$ from 0 to 9, of three fits, with one row per order and fit. The three fits are `train` with no penalty, `train` with $\ln \lambda = -10$, and `train_100` with no penalty. Print `results`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: polynomial-curve-fitting-11
+#| echo: false
+learnr2::question(
+  "Keep both functions. Replace the table with code that sets the seed to 1, makes train_100 as in Exercise 8, and then makes results: the test RMS error, for each M from 0 to 9, of three fits, with one row per order and fit. The three fits are train with no penalty, train with ln lambda = -10, and train_100 with no penalty. Print results. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: polynomial-curve-fitting-11-answer
+#| echo: true
+fit_poly <- function(data, M, lambda = 0) {
+  X <- outer(data$x, 0:M, `^`)
+  solve(t(X) %*% X + lambda * diag(M + 1), t(X) %*% data$t)[, 1]
+}
+
+rms <- function(w, data) {
+  X <- outer(data$x, seq_along(w) - 1, `^`)
+  sqrt(mean((X %*% w - data$t)^2))
+}
+
+set.seed(1)
+train_100 <- make_data(100)
+
+results <- tibble(M = 0:9) |>
+  mutate(
+    `10 points` = map_dbl(M, \(M) rms(fit_poly(train, M), test)),
+    `10 points, ln lambda = -10` =
+      map_dbl(M, \(M) rms(fit_poly(train, M, exp(-10)), test)),
+    `100 points` = map_dbl(M, \(M) rms(fit_poly(train_100, M), test))
+  ) |>
+  pivot_longer(-M, names_to = "fit", values_to = "test_rms")
+
+results
+```
+
+###
+
+Each of the 30 rows pairs one order with one fit, a long layout in which one column names the fit, so that a plot can color by it. At $M = 0$ all three fits score 0.755: a flat line misses the sine's rise and fall however much data it has.
+
+### Exercise 12
+
+Below the code that makes `results`, replace the line that prints it with a plot of test RMS error against $M$, with one colored line for each fit. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: polynomial-curve-fitting-12
+#| echo: false
+learnr2::question(
+  "Below the code that makes results, replace the line that prints it with a plot of test RMS error against M, with one colored line for each fit. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: polynomial-curve-fitting-12-answer
+#| echo: true
+#| fig-alt: "Line chart of test RMS error, on the y-axis, against polynomial order M from 0 to 9, on the x-axis, with one colored line for each of three fits. All three drop to about 0.3 at M = 3, after which the 10-point fit with no penalty climbs to about 0.45 at M = 8 while the other two stay flat."
+fit_poly <- function(data, M, lambda = 0) {
+  X <- outer(data$x, 0:M, `^`)
+  solve(t(X) %*% X + lambda * diag(M + 1), t(X) %*% data$t)[, 1]
+}
+
+rms <- function(w, data) {
+  X <- outer(data$x, seq_along(w) - 1, `^`)
+  sqrt(mean((X %*% w - data$t)^2))
+}
+
+set.seed(1)
+train_100 <- make_data(100)
+
+results <- tibble(M = 0:9) |>
+  mutate(
+    `10 points` = map_dbl(M, \(M) rms(fit_poly(train, M), test)),
+    `10 points, ln lambda = -10` =
+      map_dbl(M, \(M) rms(fit_poly(train, M, exp(-10)), test)),
+    `100 points` = map_dbl(M, \(M) rms(fit_poly(train_100, M), test))
+  ) |>
+  pivot_longer(-M, names_to = "fit", values_to = "test_rms")
+
+results |>
+  ggplot(aes(x = M, y = test_rms, color = fit)) +
+  geom_line() +
+  geom_point()
+```
+
+###
+
+Every line drops at $M = 3$, the lowest order that can follow one full rise and fall of the sine. After that, only the 10-point fit with no penalty gets worse, jumping at $M = 8$.
+
+### Exercise 13
+
+Improve the plot. Add a dashed horizontal line at the test RMS error of the true curve, $\sin(2\pi x)$, itself. Show every order on the x-axis, put the legend below the plot, and give it a minimal theme. Add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: polynomial-curve-fitting-13
+#| echo: false
+learnr2::question(
+  "Improve the plot. Add a dashed horizontal line at the test RMS error of the true curve, sin(2 pi x), itself. Show every order on the x-axis, put the legend below the plot, and give it a minimal theme. Add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: polynomial-curve-fitting-13-answer
+#| echo: true
+#| fig-alt: "Line chart of test RMS error against polynomial order M from 0 to 9 for three fits, 10 points, 10 points with ln lambda = -10, and 100 points, with a dashed line marking the noise floor. Ten points over-fit beyond M = 3, but a penalty or 100 points keeps even M = 9 near the noise floor."
+fit_poly <- function(data, M, lambda = 0) {
+  X <- outer(data$x, 0:M, `^`)
+  solve(t(X) %*% X + lambda * diag(M + 1), t(X) %*% data$t)[, 1]
+}
+
+rms <- function(w, data) {
+  X <- outer(data$x, seq_along(w) - 1, `^`)
+  sqrt(mean((X %*% w - data$t)^2))
+}
+
+set.seed(1)
+train_100 <- make_data(100)
+
+results <- tibble(M = 0:9) |>
+  mutate(
+    `10 points` = map_dbl(M, \(M) rms(fit_poly(train, M), test)),
+    `10 points, ln lambda = -10` =
+      map_dbl(M, \(M) rms(fit_poly(train, M, exp(-10)), test)),
+    `100 points` = map_dbl(M, \(M) rms(fit_poly(train_100, M), test))
+  ) |>
+  pivot_longer(-M, names_to = "fit", values_to = "test_rms")
+
+noise_floor <- sqrt(mean((sin(2 * pi * test$x) - test$t)^2))
+
+results |>
+  ggplot(aes(x = M, y = test_rms, color = fit)) +
+  geom_hline(yintercept = noise_floor, linetype = "dashed") +
+  geom_line() +
+  geom_point() +
+  scale_x_continuous(breaks = 0:9) +
+  theme_minimal() +
+  theme(legend.position = "bottom") +
+  labs(
+    title = "Test Error by Polynomial Order",
+    subtitle = "Ten points over-fit beyond M = 3, but a penalty or 100 points\nkeeps even M = 9 near the noise floor (dashed line)",
+    x = "Polynomial order M",
+    y = "Test RMS error",
+    color = NULL,
+    caption = "Source: simulated training and test data, seed 1"
+  )
+```
+
+###
+
+The dashed line, at 0.276, is the RMS error of the true curve itself, and no fitted curve can expect to beat it. Under squared loss the best prediction of $t$ at each $x$ is the average of $t$ given $x$ (the book's Section 1.5.5), here $\sin(2\pi x)$, and the noise around that average is error that no model can remove.
+
+### Exercise 14
+
+Commit `analysis.qmd` with the message below, and push.
+
+```default
+Fit polynomials to the sine data
+```
+
+In the bash Terminal, run `git log --oneline -3`. CP/CR.
+
+```{r}
+#| label: polynomial-curve-fitting-14
+#| echo: false
+learnr2::question(
+  "Commit analysis.qmd with the message below, and push. Fit polynomials to the sine data In the bash Terminal, run git log --oneline -3. CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+3e9a1c4 (HEAD -> main, origin/main) Fit polynomials to the sine data
+b71d02f Create analysis.qmd
+5c8e6a0 Initial commit
+```
+
+###
+
+Bayes' theorem turns a prior probability into a posterior one: in the book's boxes of fruit, drawing an orange raises the probability that the red box was picked from 0.4 to 2/3. Put a Gaussian prior with precision $\alpha$ on $\mathbf{w}$, and the most probable $\mathbf{w}$ given the data is the one that minimizes the penalized error (1.4), with $\lambda = \alpha / \beta$, where $\beta$ is the precision of the noise.
+
+## The curse of dimensionality
+
+Curve fitting has one input. Real problems often have dozens or thousands, and spaces with that many dimensions behave in ways that our experience of two or three dimensions does not prepare us for.
+
+### Exercise 1
+
+Start a new chunk. Set the seed to 1 and draw 1,000 points uniformly from the unit square, saved as `square`, a tibble with columns `x1` and `x2`. Print `square`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: the-curse-of-dimensionality-1
+#| echo: false
+learnr2::question(
+  "Start a new chunk. Set the seed to 1 and draw 1,000 points uniformly from the unit square, saved as square, a tibble with columns x1 and x2. Print square. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: the-curse-of-dimensionality-1-answer
+#| echo: true
+set.seed(1)
+square <- tibble(x1 = runif(1000), x2 = runif(1000))
+
+square
+```
+
+###
+
+The chapter sketches a naive classifier for data like its oil pipeline measurements: chop the input space into a grid of cells, and give a new point the most common class among the training points that share its cell. It can only work if most cells hold some training points.
+
+### Exercise 2
+
+Cut each axis of the square into 10 equal pieces, which divides it into 100 cells. Below the code that makes `square`, replace the line that prints it with code that counts how many cells hold at least one point, and shows the fewest and the most points in any cell that holds some. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: the-curse-of-dimensionality-2
+#| echo: false
+learnr2::question(
+  "Cut each axis of the square into 10 equal pieces, which divides it into 100 cells. Below the code that makes square, replace the line that prints it with code that counts how many cells hold at least one point, and shows the fewest and the most points in any cell that holds some. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: the-curse-of-dimensionality-2-answer
+#| echo: true
+set.seed(1)
+square <- tibble(x1 = runif(1000), x2 = runif(1000))
+
+square |>
+  count(cell1 = floor(10 * x1), cell2 = floor(10 * x2)) |>
+  summarize(cells = n(), fewest = min(n), most = max(n))
+```
+
+###
+
+All 100 cells hold points, from 2 in the emptiest to 19 in the fullest. In two dimensions, then, the grid classifier has training data wherever a new point falls.
+
+### Exercise 3
+
+Replace the code in that chunk with a function that draws 1,000 points uniformly from the unit cube in `D` dimensions, cuts each axis into 10 equal pieces, and returns the share of the $10^D$ cells that hold at least one point. Set the seed to 1, and make a table of the number of cells and that share for `D` from 1 to 6. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: the-curse-of-dimensionality-3
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk with a function that draws 1,000 points uniformly from the unit cube in D dimensions, cuts each axis into 10 equal pieces, and returns the share of the 10^D cells that hold at least one point. Set the seed to 1, and make a table of the number of cells and that share for D from 1 to 6. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: the-curse-of-dimensionality-3-answer
+#| echo: true
+share_occupied <- function(D, n = 1000) {
+  points <- matrix(runif(n * D), ncol = D)
+  nrow(unique(floor(10 * points))) / 10^D
+}
+
+set.seed(1)
+tibble(D = 1:6) |>
+  mutate(cells = 10^D, share = map_dbl(D, share_occupied))
+```
+
+###
+
+The number of cells grows exponentially with $D$, so the same 1,000 points reach 63% of the cells in three dimensions and 0.1% in six. The oil pipeline data has 12 inputs, which would make $10^{12}$ cells, far more than any training set could fill.
+
+### Exercise 4
+
+A cubic polynomial in `D` inputs has a constant, a term for each input, and a term for each product of two or three inputs. Products that differ only in order, like $x_1 x_2$ and $x_2 x_1$, count once.
+
+Replace the code in that chunk with a table of the number of coefficients a cubic needs, for `D` = 1, 2, 5, 10, and 100. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: the-curse-of-dimensionality-4
+#| echo: false
+learnr2::question(
+  "A cubic polynomial in D inputs has a constant, a term for each input, and a term for each product of two or three inputs. Products that differ only in order, like x_1 x_2 and x_2 x_1, count once. Replace the code in that chunk with a table of the number of coefficients a cubic needs, for D = 1, 2, 5, 10, and 100. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: the-curse-of-dimensionality-4-answer
+#| echo: true
+tibble(D = c(1, 2, 5, 10, 100)) |>
+  mutate(coefficients = choose(D + 3, 3))
+```
+
+###
+
+A cubic in 100 inputs needs 176,851 coefficients, and the count grows roughly like $D^3$, or like $D^M$ for a polynomial of order $M$. That is a power of $D$ rather than an exponential, but it still makes polynomials impractical long before $D$ reaches the size of real problems.
+
+### Exercise 5
+
+The volume of a ball of radius $r$ in `D` dimensions is proportional to $r^D$, so the share of a ball of radius 1 that lies between radius 0.9 and 1 is $1 - 0.9^D$ (the book's (1.76), with $\epsilon = 0.1$).
+
+Replace the code in that chunk with a table of that share for `D` = 1, 2, 5, 20, and 100. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: the-curse-of-dimensionality-5
+#| echo: false
+learnr2::question(
+  "The volume of a ball of radius r in D dimensions is proportional to r^D, so the share of a ball of radius 1 that lies between radius 0.9 and 1 is 1 - 0.9^D (the book's (1.76), with epsilon = 0.1). Replace the code in that chunk with a table of that share for D = 1, 2, 5, 20, and 100. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: the-curse-of-dimensionality-5-answer
+#| echo: true
+tibble(D = c(1, 2, 5, 20, 100)) |>
+  mutate(outer_shell = 1 - 0.9^D)
+```
+
+###
+
+In 20 dimensions, 88% of the ball's volume lies in that thin outer layer, and in 100 dimensions virtually all of it does. In high dimensions, nearly all the room inside a ball is close to its surface.
+
+### Exercise 6
+
+Replace the code in that chunk so that it sets the seed to 1, draws 1,000 points from a two-dimensional standard Gaussian, with columns `x1` and `x2`, and makes a scatter plot of `x2` against `x1`. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: the-curse-of-dimensionality-6
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk so that it sets the seed to 1, draws 1,000 points from a two-dimensional standard Gaussian, with columns x1 and x2, and makes a scatter plot of x2 against x1. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: the-curse-of-dimensionality-6-answer
+#| echo: true
+#| fig-alt: "Scatterplot of 1,000 points from a two-dimensional standard Gaussian, x2 against x1. The points form a round cloud, densest at the origin and thinning out by a distance of about 3."
+set.seed(1)
+tibble(x1 = rnorm(1000), x2 = rnorm(1000)) |>
+  ggplot(aes(x = x1, y = x2)) +
+  geom_point(alpha = 0.3)
+```
+
+###
+
+The cloud is densest at the origin, where the Gaussian density peaks, and 38% of these points lie within distance 1 of it. The density of a standard Gaussian in any number of dimensions depends only on a point's distance $r$ from the origin, falling off as $e^{-r^2/2}$.
+
+### Exercise 7
+
+Replace the code in that chunk so that it sets the seed to 1 and then draws 1,000 points from a standard Gaussian in each of `D` = 1, 2, 5, 20, and 100 dimensions, in that order, keeping each point's distance from the origin. Save the result as `radii`, a tibble with columns `D` and `r`, and print it. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: the-curse-of-dimensionality-7
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk so that it sets the seed to 1 and then draws 1,000 points from a standard Gaussian in each of D = 1, 2, 5, 20, and 100 dimensions, in that order, keeping each point's distance from the origin. Save the result as radii, a tibble with columns D and r, and print it. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: the-curse-of-dimensionality-7-answer
+#| echo: true
+set.seed(1)
+radii <- tibble(D = c(1, 2, 5, 20, 100)) |>
+  mutate(r = map(D, \(D) sqrt(rowSums(matrix(rnorm(1000 * D), ncol = D)^2)))) |>
+  unnest(r)
+
+radii
+```
+
+###
+
+`radii` has 5,000 rows, 1,000 for each dimension. A point's distance from the origin is the square root of the sum of its squared coordinates, so in one dimension it is just the size of the draw, ignoring its sign.
+
+### Exercise 8
+
+Below the code that makes `radii`, replace the line that prints it with a table that shows, for each `D`, the square root of `D` and the mean, standard deviation, minimum, and maximum of `r`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: the-curse-of-dimensionality-8
+#| echo: false
+learnr2::question(
+  "Below the code that makes radii, replace the line that prints it with a table that shows, for each D, the square root of D and the mean, standard deviation, minimum, and maximum of r. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: the-curse-of-dimensionality-8-answer
+#| echo: true
+set.seed(1)
+radii <- tibble(D = c(1, 2, 5, 20, 100)) |>
+  mutate(r = map(D, \(D) sqrt(rowSums(matrix(rnorm(1000 * D), ncol = D)^2)))) |>
+  unnest(r)
+
+radii |>
+  summarize(sqrt_D = sqrt(first(D)), mean_r = mean(r), sd_r = sd(r),
+            min_r = min(r), max_r = max(r), .by = D)
+```
+
+###
+
+The mean distance tracks $\sqrt{D}$, from 0.824 at $D = 1$ to 10.0 at $D = 100$, while the standard deviation stays near 0.7 in every dimension. In 100 dimensions all 1,000 points lie between 6.97 and 12.1 from the origin, a thin shell compared with its radius.
+
+### Exercise 9
+
+Replace the table with one that shows, for each `D`, the share of points that lie within distance 1 of the origin. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: the-curse-of-dimensionality-9
+#| echo: false
+learnr2::question(
+  "Replace the table with one that shows, for each D, the share of points that lie within distance 1 of the origin. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: the-curse-of-dimensionality-9-answer
+#| echo: true
+set.seed(1)
+radii <- tibble(D = c(1, 2, 5, 20, 100)) |>
+  mutate(r = map(D, \(D) sqrt(rowSums(matrix(rnorm(1000 * D), ncol = D)^2)))) |>
+  unnest(r)
+
+radii |>
+  summarize(within_1 = mean(r < 1), .by = D)
+```
+
+###
+
+Two thirds of the points lie within 1 of the origin when $D = 1$, 3.2% when $D = 5$, and none at all when $D = 20$ or 100. The density is still highest at the origin, $e^{D/2}$ times higher than at distance $\sqrt{D}$, or about 22,000 times for $D = 20$, but the shell at that distance has so much more volume that it holds nearly all of the probability.
+
+### Exercise 10
+
+Replace the table with a histogram of `r`, with one panel for each `D`, stacked in a single column so that the panels share the x-axis. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: the-curse-of-dimensionality-10
+#| echo: false
+learnr2::question(
+  "Replace the table with a histogram of r, with one panel for each D, stacked in a single column so that the panels share the x-axis. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: the-curse-of-dimensionality-10-answer
+#| echo: true
+#| fig-alt: "Histograms of the distance r from the origin, one panel for each D of 1, 2, 5, 20, and 100, stacked with a shared x-axis. Each histogram has about the same width, and it sits farther to the right as D grows, near 10 for D = 100."
+set.seed(1)
+radii <- tibble(D = c(1, 2, 5, 20, 100)) |>
+  mutate(r = map(D, \(D) sqrt(rowSums(matrix(rnorm(1000 * D), ncol = D)^2)))) |>
+  unnest(r)
+
+radii |>
+  ggplot(aes(x = r)) +
+  geom_histogram() +
+  facet_wrap(~ D, ncol = 1)
+```
+
+###
+
+Each histogram has about the same width, but it moves to the right as $D$ grows. Only for $D = 1$ are the most common distances close to zero.
+
+### Exercise 11
+
+Improve the plot. Give it a minimal theme, label each panel with its value of `D`, and choose a sensible bin width. Add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: the-curse-of-dimensionality-11
+#| echo: false
+learnr2::question(
+  "Improve the plot. Give it a minimal theme, label each panel with its value of D, and choose a sensible bin width. Add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: the-curse-of-dimensionality-11-answer
+#| echo: true
+#| fig-alt: "Histograms of the distance from the center of a standard Gaussian, one panel for each D of 1, 2, 5, 20, and 100, on a shared axis from 0 to about 12. As D grows, points move out to a distance near the square root of D, and none fall near the center, where the density is highest."
+set.seed(1)
+radii <- tibble(D = c(1, 2, 5, 20, 100)) |>
+  mutate(r = map(D, \(D) sqrt(rowSums(matrix(rnorm(1000 * D), ncol = D)^2)))) |>
+  unnest(r)
+
+radii |>
+  ggplot(aes(x = r)) +
+  geom_histogram(binwidth = 0.25, boundary = 0) +
+  facet_wrap(~ D, ncol = 1, labeller = label_both) +
+  theme_minimal() +
+  labs(
+    title = "Distance from the Center of a Standard Gaussian, by Dimension",
+    subtitle = "As D grows, points move out to a distance near the square root of D,\nand none fall near the center, where the density is highest",
+    x = "Distance from the center",
+    y = "Points",
+    caption = "Source: 1,000 simulated points in each dimension D, seed 1"
+  )
+```
+
+###
+
+The curse is milder in practice than these results suggest, the book argues, for two reasons. Real data tend to lie close to a surface of far fewer dimensions than the space that holds them, and they vary smoothly, so that inputs close together tend to have similar targets.
+
+## Summary
+
+This tutorial covered Chapter 1: Introduction from [*Pattern Recognition and Machine Learning*](https://www.microsoft.com/en-us/research/people/cmbishop/prml-book/) by Christopher M. Bishop. You have fitted polynomials of rising order to noisy data from a sine curve, watched training error and test error part ways as the model over-fit, reined in the over-fitting with more data and with a penalty on the coefficients, and seen where random points land in spaces of many dimensions.
+
+For more on ridge regression and on choosing a model's complexity, read Chapters 3 and 7 of [*The Elements of Statistical Learning*](https://hastie.su.domains/ElemStatLearn/) by Trevor Hastie, Robert Tibshirani, and Jerome Friedman, which the chapter cites. For the information theory that closes the chapter, read [*Information Theory, Inference, and Learning Algorithms*](https://www.inference.org.uk/itila/book.html) by David MacKay, which it also cites.
+
+### Exercise 1
+
+Render one last time. Your page should show your two plots. Commit and push.
+
+Open your repo on GitHub, click `analysis.qmd`, and paste the URL of that page below.
+
+```{r}
+#| label: summary-1
+#| echo: false
+learnr2::question(
+  "Render one last time. Your page should show your two plots. Commit and push. Open your repo on GitHub, click analysis.qmd, and paste the URL of that page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://github.com/your-github-username/introduction/blob/main/analysis.qmd
+```
+
+###
+
+Decision theory, in the chapter's account, keeps *inference*, learning probabilities from data, apart from the *decision* made with them. To make the fewest mistakes, assign each case to the class with the largest posterior probability, but when mistakes differ in cost, as when the book's example counts a missed cancer as 1,000 times worse than a false alarm, weight each posterior by the loss it risks.
+
+### Exercise 2
+
+Publish your analysis to GitHub Pages. In a bash Terminal, run:
+
+```bash
+quarto publish gh-pages analysis.qmd
+```
+
+Paste the URL of your published page below.
+
+```{r}
+#| label: summary-2
+#| echo: false
+learnr2::question(
+  "Publish your analysis to GitHub Pages. In a bash Terminal, run: quarto publish gh-pages analysis.qmd. Paste the URL of your published page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://your-github-username.github.io/introduction/
+```
+
+###
+
+The *entropy* of a distribution is the average number of bits needed to report its outcome: 3 bits for eight equally likely states, but just 2 for the lopsided eight-state example the book takes from Cover and Thomas. The *Kullback-Leibler divergence* is the extra cost of coding with the wrong distribution, and fitting a model by minimizing it against the data's distribution is the same as maximizing the likelihood.
+
+## Your Answers
+
+```{r}
+#| label: your-answers-1
+#| echo: false
+learnr2::question(
+  "How many minutes, approximately, did it take you to complete this
+  tutorial? For example, an hour and a half would be 90 minutes.",
+  type = "reflection_editable",
+  validate = "integer"
+)
+```
+
+```{r}
+#| label: your-answers-2
+#| echo: false
+learnr2::download_answers_button(filename_prefix = "introduction")
+```
