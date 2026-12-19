@@ -1,0 +1,14 @@
+bishop.prml itself is released under the MIT license; see the LICENSE file.
+Copyright (c) 2026 bishop.prml authors.
+
+The tutorials accompany a third-party work:
+
+----------------------------------------------------------------------------
+Pattern Recognition and Machine Learning (2006)
+  Christopher M. Bishop
+  https://www.microsoft.com/en-us/research/people/cmbishop/prml-book/
+  License: No license stated. Microsoft Research offers a free PDF; the book's figures may be reproduced for non-commercial use with acknowledgement.
+
+  The tutorials restate the book's ideas in their own words. They copy no
+  text, code, or figures from it, beyond short quotations, each in
+  quotation marks and attributed.

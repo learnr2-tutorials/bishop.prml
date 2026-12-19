@@ -1,0 +1,65 @@
+
+<!-- README.md is generated from README.Rmd. Edit ONLY this file if you need to make a change in README.md. But, after you edit it, you run `rmarkdown::render("README.Rmd")` in order to create the new README.md, which is the thing which is actually used. -->
+
+# Pattern Recognition and Machine Learning Tutorials, in R
+
+<!-- badges: start -->
+
+[![R build
+status](https://github.com/learnr2-tutorials/bishop.prml/workflows/R-CMD-check/badge.svg)](https://github.com/learnr2-tutorials/bishop.prml/actions)
+<!-- badges: end -->
+
+Package website: <https://learnr2-tutorials.github.io/bishop.prml/>
+
+## About this package
+
+**bishop.prml** is a collection of tutorials, one per chapter,
+accompanying [*Pattern Recognition and Machine
+Learning*](https://www.microsoft.com/en-us/research/people/cmbishop/prml-book/)
+(2006) by Christopher M. Bishop. Students work through each chapter’s
+ideas in R, using AI to build an analysis in their own Quarto document.
+Built with **[learnr2](https://github.com/PPBDS/learnr2)**: each
+tutorial is a Quarto document rendered to a static web page.
+
+The book’s text is not openly licensed, so the tutorials restate its
+ideas in their own words and copy no text, code, or figures from it. The
+whole package is MIT licensed.
+
+## Installation
+
+Install the development version from [GitHub](https://github.com/) with:
+
+``` r
+remotes::install_github("learnr2-tutorials/bishop.prml", dependencies = TRUE)
+```
+
+This also installs **learnr2** from CRAN and every package the tutorials
+use. Rendering a tutorial requires the [Quarto
+CLI](https://quarto.org/docs/get-started/). The tutorials assume
+students have done the tutorials of
+[**james.islr**](https://github.com/learnr2-tutorials/james.islr), or
+the equivalent, together with calculus, linear algebra, and probability
+at the level the book’s first chapter assumes.
+
+## Suggested paths
+
+The book suggests no particular path. Its chapters build on each other,
+so the tutorials are best done in order. There is one tutorial per
+chapter.
+
+## Tutorials
+
+The recommended way to launch tutorials is with the [R Tutorials
+extension for VS
+Code](https://open-vsx.org/extension/PPBDS/vscode-r-tutorials), which
+lists every installed tutorial and lets you start one with a click.
+
+As a backup, you can launch a tutorial from the R console with
+`learnr2::run_tutorial()`, providing the short name of the tutorial and
+the package name.
+
+    learnr2::run_tutorial(name = "introduction",
+                         package = "bishop.prml")
+
+The tutorials are being written, one per chapter, in the book’s order.
+Each is listed here when it is added.
