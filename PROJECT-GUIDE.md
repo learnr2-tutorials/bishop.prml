@@ -1,0 +1,125 @@
+# Project guide: bishop.prml
+
+`bishop.prml` is a learnr2 tutorial package with one tutorial per
+chapter of *Pattern Recognition and Machine Learning* (2006), covering
+probabilistic machine learning: probability distributions, linear
+models, neural networks, kernel methods, graphical models, mixture
+models and EM, approximate inference, sampling, latent variables,
+sequential data, and combining models.
+
+## Read first: making-tutorials
+
+The rules for every tutorial live in
+**[learnr2-tutorials/making-tutorials](https://github.com/learnr2-tutorials/making-tutorials)**
+(locally:
+[`../making-tutorials/`](https://learnr2-tutorials.github.io/making-tutorials/)):
+its
+[guide](https://github.com/learnr2-tutorials/making-tutorials/blob/main/guide.md)
+and [style
+rules](https://github.com/learnr2-tutorials/making-tutorials/blob/main/style.md).
+Read them first. They are the default wherever this file is silent.
+
+This file is the package’s `PROJECT-GUIDE.md`, which the guide requires
+of every collection (§1, *The project guide*). It says only what is
+specific to this package: its source, what the guide leaves to the
+project, and the departures. `CLAUDE.md` only imports it. Both are
+build-ignored. When a lesson learned here applies to every collection,
+fix it in making-tutorials, not here.
+
+## The source
+
+**[*Pattern Recognition and Machine
+Learning*](https://www.microsoft.com/en-us/research/people/cmbishop/prml-book/)**
+(2006) by Christopher M. Bishop. The book has no public source files.
+Work from its free PDF, which the book’s web site links. Extracted text
+(`pdftotext -layout`) is easiest to read and search, but it garbles some
+symbols, so check every equation and figure against the PDF itself. The
+PDF’s page numbers run 20 ahead of the book’s.
+
+**License: No license stated. Microsoft Research offers a free PDF; the
+book’s figures may be reproduced for non-commercial use with
+acknowledgement.**
+
+**The guide’s *restate* rules apply** (§7, *The source’s license*).
+Restate each chapter’s points in our own words. Copy no sentences, no
+code, and no figures. A short quotation, in quotation marks and
+attributed to the book, is fine where the exact wording matters, but use
+it rarely. There is no acknowledgment paragraph: the Introduction’s
+first sentence links the book and names the chapter, and the Summary
+repeats that link. The tests check that every tutorial links the book.
+
+Check every tutorial with
+`python3 tools/overlap.py <tutorial.qmd> <chapter.txt>`, where
+`<chapter.txt>` is the chapter’s text extracted from the PDF
+(`pdftotext -layout -f <first> -l <last> <book.pdf> <chapter.txt>`, with
+the PDF pages from the table below). It lists every run of eight or more
+words the tutorial shares with the chapter. Every run it marks `COPIED`
+must be rewritten. Common technical phrases (“the residual sum of
+squares”) are fine, but whole clauses are not.
+
+Each chapter’s tutorial:
+
+| \# | Directory | Chapter | Book pages | PDF pages |
+|----|----|----|----|----|
+| 1 | `introduction` | Introduction | 1-66 | 21-86 |
+| 2 | `probability-distributions` | Probability Distributions | 67-136 | 87-156 |
+| 3 | `linear-regression` | Linear Models for Regression | 137-178 | 157-198 |
+| 4 | `linear-classification` | Linear Models for Classification | 179-224 | 199-244 |
+| 5 | `neural-networks` | Neural Networks | 225-290 | 245-310 |
+| 6 | `kernel-methods` | Kernel Methods | 291-324 | 311-344 |
+| 7 | `sparse-kernel-machines` | Sparse Kernel Machines | 325-358 | 345-378 |
+| 8 | `graphical-models` | Graphical Models | 359-422 | 379-442 |
+| 9 | `mixture-models-em` | Mixture Models and EM | 423-460 | 443-480 |
+| 10 | `approximate-inference` | Approximate Inference | 461-522 | 481-542 |
+| 11 | `sampling-methods` | Sampling Methods | 523-558 | 543-578 |
+| 12 | `continuous-latent-variables` | Continuous Latent Variables | 559-604 | 579-624 |
+| 13 | `sequential-data` | Sequential Data | 605-652 | 625-672 |
+| 14 | `combining-models` | Combining Models | 653-676 | 673-696 |
+
+## What this package sets
+
+- **Reference tutorial:** `inst/tutorials/introduction/`, once written.
+  Copy its patterns.
+- **Students arrive** having done the tutorials of
+  [**james.islr**](https://github.com/learnr2-tutorials/james.islr), or
+  the equivalent, together with calculus, linear algebra, and
+  probability at the level the book’s first chapter assumes.
+- **The book has no code.** Each tutorial turns the chapter’s ideas into
+  R: the student implements the algorithm in plain R (matrix algebra,
+  [`optim()`](https://rdrr.io/r/stats/optim.html), loops where they
+  teach) on a small dataset, then compares the result with a CRAN
+  package that does the same job, where one exists
+  ([`lm()`](https://rdrr.io/r/stats/lm.html),
+  [`glm()`](https://rdrr.io/r/stats/glm.html), **nnet**, **MASS**,
+  **kernlab**, **mclust**, **e1071**). The book’s equations are restated
+  in LaTeX (`$...$`) and may cite the book’s equation numbers (“the
+  book’s (3.15)”).
+- **Data.** Mostly the book’s own synthetic examples, regenerated in R
+  with a seed given in the prompt (for example, ten points from
+  $`\sin(2\pi x)`$ plus Gaussian noise, as in Chapter 1), and small
+  datasets that ship with R or CRAN packages
+  ([`datasets::faithful`](https://rdrr.io/r/datasets/faithful.html),
+  [`datasets::iris`](https://rdrr.io/r/datasets/iris.html)). The book’s
+  web site offers some data sets with no license stated; do not ship
+  them.
+- **No book figures.** Bishop allows his figures to be reproduced for
+  non-commercial use, but the tutorials draw their own plots from data
+  instead, so every plot is one the student can make.
+- **Mathematics.** Students need not derive results. A prompt asks for
+  code that computes something; a knowledge drop states the result and
+  what it means. Keep each drop to two sentences, with at most one
+  displayed equation.
+- **Random numbers.** Set a seed in every answer chunk that simulates or
+  samples, and give the seed in the prompt, so that results can be
+  compared. Use the seed the book shows, if any; otherwise 1.
+- **Shared data.** A file that several tutorials use ships once, in the
+  `data/` of the first tutorial that uses it; a later tutorial downloads
+  it from there and copies it in at render, as `think.stats` does (guide
+  §6, *Data handling*).
+- **The book’s exercises** are not ours (guide §7, *Not its exercises*).
+
+## Departures from the guide
+
+None yet. Record any departure here: name the rule, say what this
+package does instead, and why. Mark a known gap that is not yet fixed
+*not yet done*.
