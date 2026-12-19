@@ -78,8 +78,8 @@ Each chapter’s tutorial:
 
 ## What this package sets
 
-- **Reference tutorial:** `inst/tutorials/introduction/`, once written.
-  Copy its patterns.
+- **Reference tutorial:** `inst/tutorials/introduction/`. Copy its
+  patterns.
 - **Students arrive** having done the tutorials of
   [**james.islr**](https://github.com/learnr2-tutorials/james.islr), or
   the equivalent, together with calculus, linear algebra, and
@@ -117,6 +117,45 @@ Each chapter’s tutorial:
   it from there and copies it in at render, as `think.stats` does (guide
   §6, *Data handling*).
 - **The book’s exercises** are not ours (guide §7, *Not its exercises*).
+
+## Patterns from the reference tutorial
+
+- **Book link.** “This tutorial covers Chapter N: Title from [*Pattern
+  Recognition and Machine
+  Learning*](https://www.microsoft.com/en-us/research/people/cmbishop/prml-book/)
+  by Christopher M. Bishop.” The Summary repeats it in the past tense.
+- **Simulated data from a function.** Topic 1’s first chunk defines a
+  data function (`make_data(N)`), runs `set.seed(1)`, and makes the
+  training and test sets; later exercises call it again after
+  `set.seed(1)`. With no `data/`, the Introduction has two exercises.
+- **Implement, then compare.** The student codes the method with matrix
+  algebra, then matches a CRAN function
+  ([`lm()`](https://rdrr.io/r/stats/lm.html)); a drop explains any
+  difference (the normal equations lose digits where QR does not).
+- **Helper functions grow at the top of the working chunk**
+  (`fit_poly()`, `rms()`), gaining arguments as the chapter goes on.
+  Every answer chunk shows the whole chunk, functions included, so it
+  matches what `show_file()` prints. Prompts say “Keep both functions.
+  Replace the table with …”.
+- **Equations in prompts** are inline LaTeX, cited as “(the book’s
+  (1.2))”. The `question()` text spells mathematics in ASCII (“sin(2 pi
+  x)”, “lambda”).
+- **No non-ASCII in code or plot strings**: “ln lambda = -10”, not λ.
+- **Captions on simulated plots** read “Source: simulated …, seed 1”.
+- **Sections that are not topics** go into knowledge drops, each tied to
+  an output.
+- **Further reading** may cite *The Elements of Statistical Learning*
+  and MacKay’s *Information Theory, Inference, and Learning Algorithms*.
+
+## Discoveries already made
+
+A later tutorial must end its topics on findings not listed here. Add
+each tutorial’s findings when it is pushed.
+
+- **Chapter 1.** Ten points over-fit past M = 3, while a ridge penalty
+  or 100 points keeps even M = 9 near the noise floor (test RMS against
+  M). As dimension grows, Gaussian draws move out to a thin shell at
+  radius $`\sqrt{D}`$.
 
 ## Departures from the guide
 

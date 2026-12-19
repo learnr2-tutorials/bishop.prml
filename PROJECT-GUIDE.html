@@ -126,7 +126,7 @@
 <div class="section level2">
 <h2 id="what-this-package-sets">What this package sets<a class="anchor" aria-label="anchor" href="#what-this-package-sets"></a></h2>
 <ul><li>
-<strong>Reference tutorial:</strong> <code>inst/tutorials/introduction/</code>, once written. Copy its patterns.</li>
+<strong>Reference tutorial:</strong> <code>inst/tutorials/introduction/</code>. Copy its patterns.</li>
 <li>
 <strong>Students arrive</strong> having done the tutorials of <a href="https://github.com/learnr2-tutorials/james.islr" class="external-link"><strong>james.islr</strong></a>, or the equivalent, together with calculus, linear algebra, and probability at the level the book’s first chapter assumes.</li>
 <li>
@@ -143,6 +143,33 @@
 <strong>Shared data.</strong> A file that several tutorials use ships once, in the <code>data/</code> of the first tutorial that uses it; a later tutorial downloads it from there and copies it in at render, as <code>think.stats</code> does (guide §6, <em>Data handling</em>).</li>
 <li>
 <strong>The book’s exercises</strong> are not ours (guide §7, <em>Not its exercises</em>).</li>
+</ul></div>
+<div class="section level2">
+<h2 id="patterns-from-the-reference-tutorial">Patterns from the reference tutorial<a class="anchor" aria-label="anchor" href="#patterns-from-the-reference-tutorial"></a></h2>
+<ul><li>
+<strong>Book link.</strong> “This tutorial covers Chapter N: Title from <a href="https://www.microsoft.com/en-us/research/people/cmbishop/prml-book/" class="external-link"><em>Pattern Recognition and Machine Learning</em></a> by Christopher M. Bishop.” The Summary repeats it in the past tense.</li>
+<li>
+<strong>Simulated data from a function.</strong> Topic 1’s first chunk defines a data function (<code>make_data(N)</code>), runs <code>set.seed(1)</code>, and makes the training and test sets; later exercises call it again after <code>set.seed(1)</code>. With no <code>data/</code>, the Introduction has two exercises.</li>
+<li>
+<strong>Implement, then compare.</strong> The student codes the method with matrix algebra, then matches a CRAN function (<code><a href="https://rdrr.io/r/stats/lm.html" class="external-link">lm()</a></code>); a drop explains any difference (the normal equations lose digits where QR does not).</li>
+<li>
+<strong>Helper functions grow at the top of the working chunk</strong> (<code>fit_poly()</code>, <code>rms()</code>), gaining arguments as the chapter goes on. Every answer chunk shows the whole chunk, functions included, so it matches what <code>show_file()</code> prints. Prompts say “Keep both functions. Replace the table with …”.</li>
+<li>
+<strong>Equations in prompts</strong> are inline LaTeX, cited as “(the book’s (1.2))”. The <code>question()</code> text spells mathematics in ASCII (“sin(2 pi x)”, “lambda”).</li>
+<li>
+<strong>No non-ASCII in code or plot strings</strong>: “ln lambda = -10”, not λ.</li>
+<li>
+<strong>Captions on simulated plots</strong> read “Source: simulated …, seed 1”.</li>
+<li>
+<strong>Sections that are not topics</strong> go into knowledge drops, each tied to an output.</li>
+<li>
+<strong>Further reading</strong> may cite <em>The Elements of Statistical Learning</em> and MacKay’s <em>Information Theory, Inference, and Learning Algorithms</em>.</li>
+</ul></div>
+<div class="section level2">
+<h2 id="discoveries-already-made">Discoveries already made<a class="anchor" aria-label="anchor" href="#discoveries-already-made"></a></h2>
+<p>A later tutorial must end its topics on findings not listed here. Add each tutorial’s findings when it is pushed.</p>
+<ul><li>
+<strong>Chapter 1.</strong> Ten points over-fit past M = 3, while a ridge penalty or 100 points keeps even M = 9 near the noise floor (test RMS against M). As dimension grows, Gaussian draws move out to a thin shell at radius <math display="inline" xmlns="http://www.w3.org/1998/Math/MathML"><semantics><msqrt><mi>D</mi></msqrt><annotation encoding="application/x-tex">\sqrt{D}</annotation></semantics></math>.</li>
 </ul></div>
 <div class="section level2">
 <h2 id="departures-from-the-guide">Departures from the guide<a class="anchor" aria-label="anchor" href="#departures-from-the-guide"></a></h2>

@@ -16,6 +16,9 @@ using AI, and submit evidence of each step.
 
 ## Tutorials
 
+- **Introduction** (introduction): Chapter 1 — polynomial curve fitting,
+  over-fitting, regularization, more data, the curse of dimensionality
+
 ## Running Tutorials
 
 To run a tutorial, use:
