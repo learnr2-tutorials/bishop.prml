@@ -166,6 +166,10 @@
 <strong>Further reading</strong> may cite <em>The Elements of Statistical Learning</em> and MacKay’s <em>Information Theory, Inference, and Learning Algorithms</em>.</li>
 <li>
 <strong>Multivariate Gaussian draws</strong> name <code><a href="https://rdrr.io/pkg/MASS/man/mvrnorm.html" class="external-link">MASS::mvrnorm()</a></code> in the prompt, so that students’ draws match ours under the same seed. A tutorial that loads MASS loads it before the tidyverse, so that dplyr’s <code>select()</code> is not hidden; one that only calls <code><a href="https://rdrr.io/pkg/MASS/man/mvrnorm.html" class="external-link">MASS::mvrnorm()</a></code> need not load it.</li>
+<li>
+<strong>Package quirks.</strong> e1071 reports an SVM’s w and b with the opposite sign when the first row’s class is the negative one; kernlab’s <code>rbfdot(sigma)</code> plays the role of gamma, not of the book’s σ; <code><a href="https://rdrr.io/pkg/quadprog/man/solve.QP.html" class="external-link">quadprog::solve.QP</a></code> needs 1e-8 added to the diagonal. kernlab masks <code><a href="https://scales.r-lib.org/reference/alpha.html" class="external-link">ggplot2::alpha</a></code> and <code><a href="https://purrr.tidyverse.org/reference/cross.html" class="external-link">purrr::cross</a></code>, and e1071 masks <code><a href="https://ggplot2.tidyverse.org/reference/element.html" class="external-link">ggplot2::element</a></code>.</li>
+<li>
+<strong>Load mclust before the tidyverse</strong>: it exports <code>map()</code> and <code>count()</code>, which would otherwise hide purrr’s and dplyr’s. Name our own helpers so they do not clash with a package’s (<code>e_step()</code>, not mclust’s <code>estep()</code>).</li>
 </ul></div>
 <div class="section level2">
 <h2 id="discoveries-already-made">Discoveries already made<a class="anchor" aria-label="anchor" href="#discoveries-already-made"></a></h2>
@@ -186,6 +190,10 @@
 <strong>Chapter 5.</strong> Backpropagation agrees with central differences to within 2e-9; from one start, gradient descent reaches an error of 0.0278 after 2,000 steps while BFGS reaches 0.00516, and the Hessian’s eigenvalues span a factor of 1.6 million; three tanh units add up to the V of |x|. On Chapter 1’s ten points, test error without weight decay depends on the starting weights as much as on M (0.338 to 10.2 across 30 starts at M = 6), and a decay of 0.001 makes all starts agree.</li>
 <li>
 <strong>Chapter 8.</strong> Fuel network: battery and tank are independent until the gauge or a driver’s report of it is observed; then a flat battery explains away an empty reading (0.111 against 0.308), and 100,000 ancestral samples land within 0.003 of every exact value. Ising de-noising of a 64 by 64 ring by ICM reaches 95.3% at beta = 1 and stops at a local optimum; its accuracy changes only in steps, at beta = eta/4 and eta/2.</li>
+<li>
+<strong>Chapter 7.</strong> A soft-margin linear SVM on 100 overlapping points keeps 23 support vectors, with the KKT groups exact; lowering C widens the margin while test error barely moves; raising the Gaussian kernel’s gamma from 0.1 to 100 raises support vectors from 31 to 99 and test error from 7.7% to 28.6%. The RVM prunes 51 basis functions to 4 relevance vectors with the same test RMS (0.317) as an SVM with 23, and its band shrinks to the noise level away from the data.</li>
+<li>
+<strong>Chapter 9.</strong> Faithful (both variables, standardized): from a poor start K-means stops after 4 iterations (J 79.28, matching <code><a href="https://rdrr.io/r/stats/kmeans.html" class="external-link">kmeans()</a></code>); with K = 3 half of ten random starts stop at a local minimum (J near 64 against 56.1). A component shrunk onto one eruption raises the likelihood without limit. EM rises every iteration to -384.46 (matching <code>Mclust()</code>), is at least 99% sure of 270 of 272 eruptions, and gives the one eruption K-means calls short to the long cluster; left to choose, <code>Mclust()</code> picks 3 components by BIC.</li>
 </ul></div>
 <div class="section level2">
 <h2 id="departures-from-the-guide">Departures from the guide<a class="anchor" aria-label="anchor" href="#departures-from-the-guide"></a></h2>

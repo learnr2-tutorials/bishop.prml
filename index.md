@@ -118,6 +118,15 @@ Each is listed here when it is added.
   [`optim()`](https://rdrr.io/r/stats/optim.html) (matching
   DiceKriging’s `km()`), and finds that a single noise level makes the
   band far too wide before impact.
+- *Sparse Kernel Machines* (“sparse-kernel-machines”). Chapter 7:
+  support vector machines fitted by solving the dual with **quadprog**
+  and checked against **e1071**, and a relevance vector machine written
+  in R and checked against **kernlab** and SVM regression. The first
+  topic finds that only 23 of 100 points are support vectors, and that
+  narrowing the Gaussian kernel (gamma from 0.1 to 100) raises them to
+  99 and test error from 7.7% to 28.6%. The second finds that the RVM
+  prunes 51 basis functions to 4 relevance vectors, against the SVM’s 23
+  support vectors, with the same test RMS error of 0.317.
 - *Graphical Models* (“graphical-models”). Chapter 8: the book’s
   battery, fuel tank and fuel gauge network, computed exactly and by
   ancestral sampling, and image de-noising with an Ising-model Markov
@@ -128,3 +137,12 @@ Each is listed here when it is added.
   accuracy changes only in steps, where beta passes eta/4 and eta/2, the
   points at which all four, then three of four, neighbours can outvote a
   noisy pixel.
+- *Mixture Models and EM* (“mixture-models-em”). Chapter 9: the student
+  writes K-means and EM for a two-component Gaussian mixture in R on the
+  standardized Old Faithful data, and checks them against
+  [`kmeans()`](https://rdrr.io/r/stats/kmeans.html) and
+  [`mclust::Mclust()`](https://mclust-org.github.io/mclust/reference/Mclust.html).
+  The first topic finds that with K = 3, half of ten random starts stop
+  at a local minimum (J near 64 instead of 56.1). The second finds that
+  EM is at least 99% sure of 270 of 272 eruptions, and gives the one
+  eruption K-means calls short to the long cluster.
