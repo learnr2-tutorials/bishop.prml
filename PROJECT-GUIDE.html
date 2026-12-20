@@ -164,6 +164,8 @@
 <strong>Sections that are not topics</strong> go into knowledge drops, each tied to an output.</li>
 <li>
 <strong>Further reading</strong> may cite <em>The Elements of Statistical Learning</em> and MacKay’s <em>Information Theory, Inference, and Learning Algorithms</em>.</li>
+<li>
+<strong>Multivariate Gaussian draws</strong> name <code><a href="https://rdrr.io/pkg/MASS/man/mvrnorm.html" class="external-link">MASS::mvrnorm()</a></code> in the prompt, so that students’ draws match ours under the same seed. A tutorial that loads MASS loads it before the tidyverse, so that dplyr’s <code>select()</code> is not hidden; one that only calls <code><a href="https://rdrr.io/pkg/MASS/man/mvrnorm.html" class="external-link">MASS::mvrnorm()</a></code> need not load it.</li>
 </ul></div>
 <div class="section level2">
 <h2 id="discoveries-already-made">Discoveries already made<a class="anchor" aria-label="anchor" href="#discoveries-already-made"></a></h2>
@@ -174,6 +176,10 @@
 <strong>Chapter 2.</strong> Bent coin: after three tails the maximum likelihood estimate is 0, while a Beta(2,2) posterior updated flip by flip has mean 0.286 and narrows to a 95% interval of 0.197 to 0.368 around the true 0.25 after 100 flips. Faithful <code>eruptions</code> (one variable only): durations are heavily rounded; a Gaussian puts 31% of its probability in a gap holding 4.4% of eruptions; kernel density peaks fall from 53 to 2 to 1 as the bandwidth grows, and held-out data favour h of 0.1 to 0.15; the nearest-neighbour estimate integrates to more than
 <ol style="list-style-type: decimal"><li>Chapter 9 owns the two-variable clusters.</li>
 </ol></li>
+<li>
+<strong>Chapter 3.</strong> Over 100 simulated data sets with 24 Gaussian bumps, squared bias plus variance is lowest at ln λ = 0, as is the test error. One-point-at-a- time Bayesian updates match the batch posterior; the predictive band widens away from the data but narrows again beyond the bumps’ reach. On Chapter 1’s ten points, the best-fit likelihood rises with every order while the evidence peaks at order 4 (seed 1), just ahead of order 3.</li>
+<li>
+<strong>Chapter 4.</strong> Two tilted Gaussian classes (correlation 0.9): projecting onto the line joining the means misclassifies 17 of 100, Fisher’s direction 4, and least squares and <code>lda()</code> find Fisher’s direction exactly. Twenty easy points far on the correct side raise least squares and <code>lda()</code> errors from 4 to 20, while logistic regression stays at 4.</li>
 </ul></div>
 <div class="section level2">
 <h2 id="departures-from-the-guide">Departures from the guide<a class="anchor" aria-label="anchor" href="#departures-from-the-guide"></a></h2>

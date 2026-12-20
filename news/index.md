@@ -2,6 +2,12 @@
 
 ## bishop.prml (development version)
 
+- Added the tutorial for Chapter 4, *Linear Models for Classification*
+  (`linear-classification`).
+
+- Added the tutorial for Chapter 3, *Linear Models for Regression*
+  (`linear- regression`).
+
 - Added the tutorial for Chapter 2, *Probability Distributions*
   (`probability- distributions`).
 

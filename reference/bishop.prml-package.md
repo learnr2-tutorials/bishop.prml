@@ -24,6 +24,15 @@ using AI, and submit evidence of each step.
   updating, Gaussian maximum likelihood, histogram, kernel and
   nearest-neighbour density estimation, choosing the bandwidth
 
+- **Linear Models for Regression** (linear-regression): Chapter 3 —
+  basis functions, the bias-variance trade-off, Bayesian linear
+  regression, the predictive distribution, and the evidence
+
+- **Linear Models for Classification** (linear-classification): Chapter
+  4 — least squares for classification, Fisher's linear discriminant and
+  lda(), generative Gaussian classifiers, logistic regression by IRLS
+  and glm(), probit, the Laplace approximation, robustness to outliers
+
 ## Running Tutorials
 
 To run a tutorial, use:

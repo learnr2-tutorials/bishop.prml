@@ -75,6 +75,27 @@ Each is listed here when it is added.
   that the kernel width decides whether the density shows rounding
   spikes, two clusters, or one hump, and held-out data favour h near
   0.15.
+- *Linear Models for Regression* (“linear-regression”). Chapter 3:
+  Gaussian basis functions fitted with matrix algebra and checked
+  against [`lm()`](https://rdrr.io/r/stats/lm.html), the bias-variance
+  decomposition, Bayesian linear regression, and the evidence. The first
+  topic refits a 24-bump model to 100 simulated data sets and finds that
+  squared bias plus variance, like the test error, is lowest at ln λ
+  = 0. The second finds that the predictive band widens away from the
+  data but narrows again where the basis functions vanish, and that the
+  best-fit likelihood keeps rising with polynomial order while the
+  evidence peaks at order 3 to 4.
+- *Linear Models for Classification* (“linear-classification”). Chapter
+  4: least squares for classification, Fisher’s linear discriminant, and
+  logistic regression fitted by iterative reweighted least squares and
+  checked against `lda()` and
+  [`glm()`](https://rdrr.io/r/stats/glm.html), with probit and the
+  Laplace approximation in drops. The first topic finds that on two
+  tilted classes the line joining the means misclassifies 17 of 100
+  points while Fisher’s direction, which least squares and `lda()` also
+  find, misclassifies 4. The second finds that 20 easy points far from
+  the boundary swing the least squares boundary, raising its errors from
+  4 to 20, but leave logistic regression unchanged.
 
 # 
 

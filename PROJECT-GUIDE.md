@@ -146,6 +146,13 @@ Each chapter’s tutorial:
   an output.
 - **Further reading** may cite *The Elements of Statistical Learning*
   and MacKay’s *Information Theory, Inference, and Learning Algorithms*.
+- **Multivariate Gaussian draws** name
+  [`MASS::mvrnorm()`](https://rdrr.io/pkg/MASS/man/mvrnorm.html) in the
+  prompt, so that students’ draws match ours under the same seed. A
+  tutorial that loads MASS loads it before the tidyverse, so that
+  dplyr’s `select()` is not hidden; one that only calls
+  [`MASS::mvrnorm()`](https://rdrr.io/pkg/MASS/man/mvrnorm.html) need
+  not load it.
 
 ## Discoveries already made
 
@@ -165,6 +172,19 @@ each tutorial’s findings when it is pushed.
   to 2 to 1 as the bandwidth grows, and held-out data favour h of 0.1 to
   0.15; the nearest-neighbour estimate integrates to more than
   1.  Chapter 9 owns the two-variable clusters.
+- **Chapter 3.** Over 100 simulated data sets with 24 Gaussian bumps,
+  squared bias plus variance is lowest at ln λ = 0, as is the test
+  error. One-point-at-a- time Bayesian updates match the batch
+  posterior; the predictive band widens away from the data but narrows
+  again beyond the bumps’ reach. On Chapter 1’s ten points, the best-fit
+  likelihood rises with every order while the evidence peaks at order 4
+  (seed 1), just ahead of order 3.
+- **Chapter 4.** Two tilted Gaussian classes (correlation 0.9):
+  projecting onto the line joining the means misclassifies 17 of 100,
+  Fisher’s direction 4, and least squares and `lda()` find Fisher’s
+  direction exactly. Twenty easy points far on the correct side raise
+  least squares and `lda()` errors from 4 to 20, while logistic
+  regression stays at 4.
 
 ## Departures from the guide
 
