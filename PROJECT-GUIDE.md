@@ -131,6 +131,12 @@ tutorial's findings when it is pushed.
   density peaks fall from 53 to 2 to 1 as the bandwidth grows, and held-out data
   favour h of 0.1 to 0.15; the nearest-neighbour estimate integrates to more than
   1. Chapter 9 owns the two-variable clusters.
+- **Chapter 3.** Over 100 simulated data sets with 24 Gaussian bumps, squared
+  bias plus variance is lowest at ln λ = 0, as is the test error. One-point-at-a-
+  time Bayesian updates match the batch posterior; the predictive band widens away
+  from the data but narrows again beyond the bumps' reach. On Chapter 1's ten
+  points, the best-fit likelihood rises with every order while the evidence peaks
+  at order 4 (seed 1), just ahead of order 3.
 
 ## Departures from the guide
 

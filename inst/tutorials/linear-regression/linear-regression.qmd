@@ -1,0 +1,1468 @@
+---
+title: "Linear Models for Regression"
+subtitle: "Basis functions, the bias-variance trade-off, Bayesian linear regression, and the evidence."
+format: live-html
+engine: knitr
+toc: true
+toc-depth: 2
+learnr2:
+  ordering: 3
+---
+
+{{< include _extensions/r-wasm/live/_knitr.qmd >}}
+
+```{r}
+#| label: setup
+#| include: false
+library(tidyverse)
+knitr::opts_chunk$set(out.width = "90%")
+```
+
+## Student Information
+
+```{r}
+#| label: student-information-1
+#| echo: false
+learnr2::student_info()
+```
+
+## Introduction
+
+This tutorial covers Chapter 3: Linear Models for Regression from [*Pattern Recognition and Machine Learning*](https://www.microsoft.com/en-us/research/people/cmbishop/prml-book/) by Christopher M. Bishop. You will fit a model built from Gaussian basis functions with matrix algebra, refit it to 100 simulated data sets to split its error into bias and variance, update the posterior over a line's weights one point at a time, watch the predictive distribution widen away from the data, and let the evidence choose a polynomial's order from the training data alone.
+
+### Exercise 1
+
+You should be doing this tutorial in a repo named `linear-regression`. If you are not, create one and then connect to it.
+
+Create a new file, `analysis.qmd`, with the title `"Linear Models for Regression"` and your name as the author. In a bash Terminal, render it:
+
+```bash
+quarto render analysis.qmd
+```
+
+Open `analysis.html` with Live Server (right-click it in the Explorer → **Open with Live Server**) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to "Render" when we want you to take these steps.
+
+Create a `.gitignore` with `analysis_files` followed by a blank line. Commit and push. Use AI however you like.
+
+If `show_file()` fails, it is probably because you have not yet loaded `library(learnr2)` in the R Terminal.
+
+In the R Terminal, run `show_file(".gitignore")`. CP/CR.
+
+```{r}
+#| label: introduction-1
+#| echo: false
+learnr2::question(
+  "You should be doing this tutorial in a repo named linear-regression. If you are not, create one and then connect to it. Create a new file, analysis.qmd, with the title \"Linear Models for Regression\" and your name as the author. In a bash Terminal, render it: quarto render analysis.qmd Open analysis.html with Live Server (right-click it in the Explorer → Open with Live Server) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to \"Render\" when we want you to take these steps. Create a .gitignore with analysis_files followed by a blank line. Commit and push. Use AI however you like. If show_file() fails, it is probably because you have not yet loaded library(learnr2) in the R Terminal. In the R Terminal, run show_file(\".gitignore\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_files
+```
+
+###
+
+A *linear model*, in this chapter, is one whose output is a linear function of its adjustable weights, even when it is a curved function of the input. The trick is to feed the input through a fixed set of nonlinear *basis functions* first, then add up their values with one weight apiece.
+
+### Exercise 2
+
+Add a chunk to `analysis.qmd` that loads the **[tidyverse](https://www.tidyverse.org/)**, with `#| message: false` so the startup messages stay out of the rendered page. Add `execute: echo: false` to the YAML header. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: introduction-2
+#| echo: false
+learnr2::question(
+  "Add a chunk to analysis.qmd that loads the tidyverse, with #| message: false so the startup messages stay out of the rendered page. Add execute: echo: false to the YAML header. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+library(tidyverse)
+```
+
+###
+
+The fullest answer to a regression problem is not one predicted value but a *predictive distribution*, $p(t|x)$, which says how uncertain $t$ is at each $x$. Under squared loss, the best single prediction drawn from it is its mean, $\mathbb{E}[t|x]$.
+
+## Bias and variance
+
+A model with $M$ weights predicts $y(x, \mathbf{w}) = \sum_{j=0}^{M-1} w_j \phi_j(x) = \mathbf{w}^T \boldsymbol{\phi}(x)$ (the book's (3.3)), where $\phi_0(x) = 1$ supplies the intercept. You will build one from 24 Gaussian bumps, fit it to many simulated data sets, and split its error into a part from rigidity and a part from sensitivity to the data.
+
+### Exercise 1
+
+Add a chunk with a function, `make_data()`, that takes a number of points `N` and returns a tibble with two columns: `x`, holding `N` values spaced evenly from 0 to 1, and `t`, holding $\sin(2\pi x)$ plus Gaussian noise with standard deviation 0.3. Then set the seed to 1 and use `make_data()` to make `train`, with 25 points. Print `train`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: bias-and-variance-1
+#| echo: false
+learnr2::question(
+  "Add a chunk with a function, make_data(), that takes a number of points N and returns a tibble with two columns: x, holding N values spaced evenly from 0 to 1, and t, holding sin(2 pi x) plus Gaussian noise with standard deviation 0.3. Then set the seed to 1 and use make_data() to make train, with 25 points. Print train. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: bias-and-variance-1-answer
+#| echo: true
+make_data <- function(N) {
+  tibble(x = seq(0, 1, length.out = N),
+         t = sin(2 * pi * x) + rnorm(N, sd = 0.3))
+}
+
+set.seed(1)
+train <- make_data(25)
+
+train
+```
+
+###
+
+These are the sine data of the Introduction tutorial, now 25 points spaced 0.0417 apart. The polynomials of that tutorial used the basis $\phi_j(x) = x^j$, but each power is a *global* function: changing one coefficient moves the curve everywhere at once.
+
+### Exercise 2
+
+A Gaussian basis function is $\phi_j(x) = \exp\left\{-\frac{(x - \mu_j)^2}{2s^2}\right\}$ (the book's (3.4)): a bump centred at $\mu_j$ with width $s$.
+
+Keep `make_data()`. Add a function, `design()`, that takes inputs `x`, a number of bumps `K` with a default of 24, and a width `s` with a default of 0.05, and returns a matrix with one row per input: a column of ones, then one column for each of the `K` Gaussian basis functions, with centres spaced evenly from 0 to 1. Below `train`, replace the line that prints it with the dimensions of `design(train$x)`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: bias-and-variance-2
+#| echo: false
+learnr2::question(
+  "A Gaussian basis function is phi_j(x) = exp(-(x - mu_j)^2 / (2 s^2)) (the book's (3.4)): a bump centred at mu_j with width s. Keep make_data(). Add a function, design(), that takes inputs x, a number of bumps K with a default of 24, and a width s with a default of 0.05, and returns a matrix with one row per input: a column of ones, then one column for each of the K Gaussian basis functions, with centres spaced evenly from 0 to 1. Below train, replace the line that prints it with the dimensions of design(train$x). Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: bias-and-variance-2-answer
+#| echo: true
+make_data <- function(N) {
+  tibble(x = seq(0, 1, length.out = N),
+         t = sin(2 * pi * x) + rnorm(N, sd = 0.3))
+}
+
+design <- function(x, K = 24, s = 0.05) {
+  cbind(1, exp(-outer(x, seq(0, 1, length.out = K), `-`)^2 / (2 * s^2)))
+}
+
+set.seed(1)
+train <- make_data(25)
+
+dim(design(train$x))
+```
+
+###
+
+This is the *design matrix* $\boldsymbol{\Phi}$ (the book's (3.16)), whose row $n$ holds every basis function evaluated at $x_n$ and whose column $j$ holds basis function $j$ at every input. It is 25 by 25: the model has 25 weights, one for the constant and one for each bump, and exactly as many weights as data points.
+
+### Exercise 3
+
+Keep both functions and `train`. Replace the line that prints the dimensions with a plot of the 24 Gaussian basis functions, one line each, over 201 values of `x` spaced evenly from 0 to 1. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: bias-and-variance-3
+#| echo: false
+learnr2::question(
+  "Keep both functions and train. Replace the line that prints the dimensions with a plot of the 24 Gaussian basis functions, one line each, over 201 values of x spaced evenly from 0 to 1. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: bias-and-variance-3-answer
+#| echo: true
+#| fig-alt: "Line chart of 24 Gaussian basis functions against x from 0 to 1. Each is a bump of height 1, and the bumps are spaced evenly across the interval, overlapping their neighbours."
+make_data <- function(N) {
+  tibble(x = seq(0, 1, length.out = N),
+         t = sin(2 * pi * x) + rnorm(N, sd = 0.3))
+}
+
+design <- function(x, K = 24, s = 0.05) {
+  cbind(1, exp(-outer(x, seq(0, 1, length.out = K), `-`)^2 / (2 * s^2)))
+}
+
+set.seed(1)
+train <- make_data(25)
+
+grid <- seq(0, 1, length.out = 201)
+tibble(x = rep(grid, 24),
+       j = rep(1:24, each = 201),
+       phi = as.vector(design(grid)[, -1])) |>
+  ggplot(aes(x = x, y = phi, group = j)) +
+  geom_line()
+```
+
+###
+
+Each bump reaches 1 at its centre and falls to about 1% of that 0.15 away, so its weight moves the fitted curve only nearby. The bumps need no normalizing constant, because the weights rescale them, and other common choices of basis are logistic sigmoids, sines and cosines (a Fourier basis), and wavelets.
+
+### Exercise 4
+
+Minimizing the sum-of-squares error plus a penalty $\frac{\lambda}{2}\mathbf{w}^T\mathbf{w}$ (the book's (3.27)) gives the weights $\mathbf{w} = (\lambda \mathbf{I} + \boldsymbol{\Phi}^T\boldsymbol{\Phi})^{-1}\boldsymbol{\Phi}^T\mathbf{t}$ (the book's (3.28)). With $\lambda = 0$ these are the least squares weights of the normal equations (the book's (3.15)).
+
+Keep both functions and `train`. Add a function, `fit_ridge()`, that takes inputs `x`, `targets`, and a penalty `lambda` with a default of 0, and returns these weights for the design matrix `design(x)`. Replace the plot with the weights fitted to `train` with no penalty, printed as a vector. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: bias-and-variance-4
+#| echo: false
+learnr2::question(
+  "Minimizing the sum-of-squares error plus a penalty lambda/2 times w^T w (the book's (3.27)) gives the weights w = (lambda I + Phi^T Phi)^-1 Phi^T t (the book's (3.28)). With lambda = 0 these are the least squares weights of the normal equations (the book's (3.15)). Keep both functions and train. Add a function, fit_ridge(), that takes inputs x, targets, and a penalty lambda with a default of 0, and returns these weights for the design matrix design(x). Replace the plot with the weights fitted to train with no penalty, printed as a vector. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: bias-and-variance-4-answer
+#| echo: true
+make_data <- function(N) {
+  tibble(x = seq(0, 1, length.out = N),
+         t = sin(2 * pi * x) + rnorm(N, sd = 0.3))
+}
+
+design <- function(x, K = 24, s = 0.05) {
+  cbind(1, exp(-outer(x, seq(0, 1, length.out = K), `-`)^2 / (2 * s^2)))
+}
+
+fit_ridge <- function(x, targets, lambda = 0) {
+  Phi <- design(x)
+  solve(lambda * diag(ncol(Phi)) + t(Phi) %*% Phi, t(Phi) %*% targets)
+}
+
+set.seed(1)
+train <- make_data(25)
+
+fit_ridge(train$x, train$t)[, 1]
+```
+
+###
+
+The weights run from -135.2 to 127.7, large bumps of opposite sign that nearly cancel, so that the curve can pass through all 25 points. Here $\boldsymbol{\Phi}$ is square and invertible, so its *pseudo-inverse*, $(\boldsymbol{\Phi}^T\boldsymbol{\Phi})^{-1}\boldsymbol{\Phi}^T$ (the book's (3.17)), is just its ordinary inverse, $\boldsymbol{\Phi}^{-1}$.
+
+### Exercise 5
+
+Keep the three functions and `train`. Replace the printed weights with a table that has one row per weight: its index `j`, from 0 to 24, the weight from `fit_ridge()`, and the coefficient from `lm()`, regressing `t` on the columns of `design(x)` with no extra intercept. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: bias-and-variance-5
+#| echo: false
+learnr2::question(
+  "Keep the three functions and train. Replace the printed weights with a table that has one row per weight: its index j, from 0 to 24, the weight from fit_ridge(), and the coefficient from lm(), regressing t on the columns of design(x) with no extra intercept. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: bias-and-variance-5-answer
+#| echo: true
+make_data <- function(N) {
+  tibble(x = seq(0, 1, length.out = N),
+         t = sin(2 * pi * x) + rnorm(N, sd = 0.3))
+}
+
+design <- function(x, K = 24, s = 0.05) {
+  cbind(1, exp(-outer(x, seq(0, 1, length.out = K), `-`)^2 / (2 * s^2)))
+}
+
+fit_ridge <- function(x, targets, lambda = 0) {
+  Phi <- design(x)
+  solve(lambda * diag(ncol(Phi)) + t(Phi) %*% Phi, t(Phi) %*% targets)
+}
+
+set.seed(1)
+train <- make_data(25)
+
+tibble(j = 0:24,
+       ours = fit_ridge(train$x, train$t)[, 1],
+       lm = coef(lm(t ~ design(x) - 1, data = train)))
+```
+
+###
+
+The two columns agree to every printed digit. Least squares finds the point in the space spanned by the columns of $\boldsymbol{\Phi}$ that lies closest to the vector of targets, its orthogonal projection (the book's Section 3.1.2), and 25 independent columns span all 25 dimensions, so that point is the target vector itself.
+
+### Exercise 6
+
+Keep the three functions. After making `train`, use `make_data()` to make `test`, with 1,000 points, and then `targets`, a matrix with 25 rows and 100 columns, each column holding the `t` of a new data set of 25 points. Replace the table with the first five rows and columns of `targets`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: bias-and-variance-6
+#| echo: false
+learnr2::question(
+  "Keep the three functions. After making train, use make_data() to make test, with 1,000 points, and then targets, a matrix with 25 rows and 100 columns, each column holding the t of a new data set of 25 points. Replace the table with the first five rows and columns of targets. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: bias-and-variance-6-answer
+#| echo: true
+make_data <- function(N) {
+  tibble(x = seq(0, 1, length.out = N),
+         t = sin(2 * pi * x) + rnorm(N, sd = 0.3))
+}
+
+design <- function(x, K = 24, s = 0.05) {
+  cbind(1, exp(-outer(x, seq(0, 1, length.out = K), `-`)^2 / (2 * s^2)))
+}
+
+fit_ridge <- function(x, targets, lambda = 0) {
+  Phi <- design(x)
+  solve(lambda * diag(ncol(Phi)) + t(Phi) %*% Phi, t(Phi) %*% targets)
+}
+
+set.seed(1)
+train <- make_data(25)
+test <- make_data(1000)
+targets <- replicate(100, make_data(25)$t)
+
+targets[1:5, 1:5]
+```
+
+###
+
+All 100 data sets share the inputs of `train` and differ only in their noise. This is the frequentist's thought experiment: judge a method by how it does across many data sets of the same size drawn from the same source, though in practice you have only one.
+
+### Exercise 7
+
+Keep the three functions and the code that makes `train`, `test`, and `targets`. Add a function, `predictions()`, that takes `ln_lambda`, fits all 100 data sets in `targets` at once with $\lambda = e^{\ln \lambda}$, and returns the matrix of their predictions at the inputs of `test`, one column per data set. Replace the printed matrix with `curves`, a tibble with columns `ln_lambda`, `set`, `x`, and `y`, holding the predictions of the first 20 data sets for $\ln \lambda = 2$, $0$, and $-3$. Print `curves`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: bias-and-variance-7
+#| echo: false
+learnr2::question(
+  "Keep the three functions and the code that makes train, test, and targets. Add a function, predictions(), that takes ln_lambda, fits all 100 data sets in targets at once with lambda = exp(ln_lambda), and returns the matrix of their predictions at the inputs of test, one column per data set. Replace the printed matrix with curves, a tibble with columns ln_lambda, set, x, and y, holding the predictions of the first 20 data sets for ln lambda = 2, 0, and -3. Print curves. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: bias-and-variance-7-answer
+#| echo: true
+make_data <- function(N) {
+  tibble(x = seq(0, 1, length.out = N),
+         t = sin(2 * pi * x) + rnorm(N, sd = 0.3))
+}
+
+design <- function(x, K = 24, s = 0.05) {
+  cbind(1, exp(-outer(x, seq(0, 1, length.out = K), `-`)^2 / (2 * s^2)))
+}
+
+fit_ridge <- function(x, targets, lambda = 0) {
+  Phi <- design(x)
+  solve(lambda * diag(ncol(Phi)) + t(Phi) %*% Phi, t(Phi) %*% targets)
+}
+
+set.seed(1)
+train <- make_data(25)
+test <- make_data(1000)
+targets <- replicate(100, make_data(25)$t)
+
+predictions <- function(ln_lambda) {
+  design(test$x) %*% fit_ridge(train$x, targets, exp(ln_lambda))
+}
+
+curves <- map(c(2, 0, -3), \(value) {
+  tibble(ln_lambda = value,
+         set = rep(1:20, each = 1000),
+         x = rep(test$x, 20),
+         y = as.vector(predictions(value)[, 1:20]))
+}) |>
+  list_rbind()
+
+curves
+```
+
+###
+
+One call to `solve()` fits all 100 data sets, because each column of targets gets its own weights, untouched by the others, from the same matrix $(\lambda\mathbf{I} + \boldsymbol{\Phi}^T\boldsymbol{\Phi})^{-1}\boldsymbol{\Phi}^T$, as the book's Section 3.1.5 shows for a model with several targets. `curves` has 60,000 rows: 3 penalties, times 20 data sets, times 1,000 inputs.
+
+### Exercise 8
+
+Below the code that makes `curves`, replace the line that prints it with a plot of the 20 fitted curves, one line per data set, with one panel for each value of $\ln \lambda$, and the true curve, $\sin(2\pi x)$, drawn in each. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: bias-and-variance-8
+#| echo: false
+learnr2::question(
+  "Below the code that makes curves, replace the line that prints it with a plot of the 20 fitted curves, one line per data set, with one panel for each value of ln lambda, and the true curve, sin(2 pi x), drawn in each. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: bias-and-variance-8-answer
+#| echo: true
+#| fig-alt: "Line chart of 20 fitted curves against x from 0 to 1, in three panels for ln lambda of -3, 0, and 2, each with the true sine curve. At 2 the curves bunch together but are flatter than the sine, at 0 they follow it, and at -3 they wiggle and spread apart."
+make_data <- function(N) {
+  tibble(x = seq(0, 1, length.out = N),
+         t = sin(2 * pi * x) + rnorm(N, sd = 0.3))
+}
+
+design <- function(x, K = 24, s = 0.05) {
+  cbind(1, exp(-outer(x, seq(0, 1, length.out = K), `-`)^2 / (2 * s^2)))
+}
+
+fit_ridge <- function(x, targets, lambda = 0) {
+  Phi <- design(x)
+  solve(lambda * diag(ncol(Phi)) + t(Phi) %*% Phi, t(Phi) %*% targets)
+}
+
+set.seed(1)
+train <- make_data(25)
+test <- make_data(1000)
+targets <- replicate(100, make_data(25)$t)
+
+predictions <- function(ln_lambda) {
+  design(test$x) %*% fit_ridge(train$x, targets, exp(ln_lambda))
+}
+
+curves <- map(c(2, 0, -3), \(value) {
+  tibble(ln_lambda = value,
+         set = rep(1:20, each = 1000),
+         x = rep(test$x, 20),
+         y = as.vector(predictions(value)[, 1:20]))
+}) |>
+  list_rbind()
+
+curves |>
+  ggplot(aes(x = x, y = y, group = set)) +
+  geom_line(alpha = 0.3) +
+  geom_function(fun = \(x) sin(2 * pi * x), inherit.aes = FALSE) +
+  facet_wrap(~ ln_lambda, ncol = 1)
+```
+
+###
+
+At $\ln \lambda = 2$ the curves resemble each other, but the penalty holds them so flat that none rises much above 0.7, while the sine reaches 1: the method is *biased*. At $\ln \lambda = -3$ each curve chases its own data set's noise, and the curves spread apart: the method has high *variance*.
+
+### Exercise 9
+
+For a given $\lambda$, let $\overline{y}(x)$ be the average of the 100 fitted curves (the book's (3.45)). The squared bias is the mean, over the inputs, of $\{\overline{y}(x) - \sin(2\pi x)\}^2$, and the variance is the mean, over the inputs and the data sets, of $\{y^{(l)}(x) - \overline{y}(x)\}^2$ (the book's (3.46) and (3.47), here averaged over the inputs of `test`).
+
+Keep the three functions, the code that makes the data, and `predictions()`. Add a function, `bias_variance()`, that takes `ln_lambda` and returns a one-row tibble with columns `bias2` and `variance`. Replace `curves` and its plot with a table of the two for $\ln \lambda = 2$, $0$, and $-3$. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: bias-and-variance-9
+#| echo: false
+learnr2::question(
+  "For a given lambda, let y-bar(x) be the average of the 100 fitted curves (the book's (3.45)). The squared bias is the mean, over the inputs, of (y-bar(x) - sin(2 pi x))^2, and the variance is the mean, over the inputs and the data sets, of (y_l(x) - y-bar(x))^2 (the book's (3.46) and (3.47), here averaged over the inputs of test). Keep the three functions, the code that makes the data, and predictions(). Add a function, bias_variance(), that takes ln_lambda and returns a one-row tibble with columns bias2 and variance. Replace curves and its plot with a table of the two for ln lambda = 2, 0, and -3. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: bias-and-variance-9-answer
+#| echo: true
+make_data <- function(N) {
+  tibble(x = seq(0, 1, length.out = N),
+         t = sin(2 * pi * x) + rnorm(N, sd = 0.3))
+}
+
+design <- function(x, K = 24, s = 0.05) {
+  cbind(1, exp(-outer(x, seq(0, 1, length.out = K), `-`)^2 / (2 * s^2)))
+}
+
+fit_ridge <- function(x, targets, lambda = 0) {
+  Phi <- design(x)
+  solve(lambda * diag(ncol(Phi)) + t(Phi) %*% Phi, t(Phi) %*% targets)
+}
+
+set.seed(1)
+train <- make_data(25)
+test <- make_data(1000)
+targets <- replicate(100, make_data(25)$t)
+
+predictions <- function(ln_lambda) {
+  design(test$x) %*% fit_ridge(train$x, targets, exp(ln_lambda))
+}
+
+bias_variance <- function(ln_lambda) {
+  y <- predictions(ln_lambda)
+  y_bar <- rowMeans(y)
+  tibble(bias2 = mean((y_bar - sin(2 * pi * test$x))^2),
+         variance = mean((y - y_bar)^2))
+}
+
+tibble(ln_lambda = c(2, 0, -3)) |>
+  mutate(bv = map(ln_lambda, bias_variance)) |>
+  unnest(bv)
+```
+
+###
+
+Lowering $\ln \lambda$ from 2 to $-3$ cuts the squared bias from 0.119 to 0.000685 but raises the variance from 0.00772 to 0.0535. The expected squared error of a fit splits exactly into these two parts plus the noise, $\text{expected loss} = (\text{bias})^2 + \text{variance} + \text{noise}$ (the book's (3.41)), and no choice of $\lambda$ can shrink both of the first two at once.
+
+### Exercise 10
+
+Keep everything above the table. Add a third column to the tibble that `bias_variance()` returns, `test_error`: the mean, over the inputs and the 100 data sets, of the squared difference between each prediction and the `t` of `test`. Replace the table with `results`, a tibble with one row for each $\ln \lambda$ from $-3$ to $2$ in steps of 0.5, holding `bias2`, `variance`, `test_error`, and `sum`, the sum of `bias2` and `variance`. Print `results`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: bias-and-variance-10
+#| echo: false
+learnr2::question(
+  "Keep everything above the table. Add a third column to the tibble that bias_variance() returns, test_error: the mean, over the inputs and the 100 data sets, of the squared difference between each prediction and the t of test. Replace the table with results, a tibble with one row for each ln lambda from -3 to 2 in steps of 0.5, holding bias2, variance, test_error, and sum, the sum of bias2 and variance. Print results. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: bias-and-variance-10-answer
+#| echo: true
+make_data <- function(N) {
+  tibble(x = seq(0, 1, length.out = N),
+         t = sin(2 * pi * x) + rnorm(N, sd = 0.3))
+}
+
+design <- function(x, K = 24, s = 0.05) {
+  cbind(1, exp(-outer(x, seq(0, 1, length.out = K), `-`)^2 / (2 * s^2)))
+}
+
+fit_ridge <- function(x, targets, lambda = 0) {
+  Phi <- design(x)
+  solve(lambda * diag(ncol(Phi)) + t(Phi) %*% Phi, t(Phi) %*% targets)
+}
+
+set.seed(1)
+train <- make_data(25)
+test <- make_data(1000)
+targets <- replicate(100, make_data(25)$t)
+
+predictions <- function(ln_lambda) {
+  design(test$x) %*% fit_ridge(train$x, targets, exp(ln_lambda))
+}
+
+bias_variance <- function(ln_lambda) {
+  y <- predictions(ln_lambda)
+  y_bar <- rowMeans(y)
+  tibble(bias2 = mean((y_bar - sin(2 * pi * test$x))^2),
+         variance = mean((y - y_bar)^2),
+         test_error = mean((y - test$t)^2))
+}
+
+results <- tibble(ln_lambda = seq(-3, 2, by = 0.5)) |>
+  mutate(bv = map(ln_lambda, bias_variance)) |>
+  unnest(bv) |>
+  mutate(sum = bias2 + variance)
+
+results
+```
+
+###
+
+The sum of squared bias and variance is lowest at $\ln \lambda = 0$, 0.0348, and so is the test error, 0.133. At every $\lambda$ the test error exceeds the sum by about 0.1, the noise term of (3.41), which is $0.3^2 = 0.09$ on average and which no model can remove.
+
+### Exercise 11
+
+Below the code that makes `results`, replace the line that prints it with a plot of all four columns against $\ln \lambda$, one colored line for each. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: bias-and-variance-11
+#| echo: false
+learnr2::question(
+  "Below the code that makes results, replace the line that prints it with a plot of all four columns against ln lambda, one colored line for each. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: bias-and-variance-11-answer
+#| echo: true
+#| fig-alt: "Line chart of bias2, variance, sum, and test_error against ln lambda from -3 to 2, one colored line each. Bias2 is near zero until ln lambda = 0 and then climbs, variance falls steadily, and sum and test_error both dip at ln lambda = 0, with test_error about 0.1 higher."
+make_data <- function(N) {
+  tibble(x = seq(0, 1, length.out = N),
+         t = sin(2 * pi * x) + rnorm(N, sd = 0.3))
+}
+
+design <- function(x, K = 24, s = 0.05) {
+  cbind(1, exp(-outer(x, seq(0, 1, length.out = K), `-`)^2 / (2 * s^2)))
+}
+
+fit_ridge <- function(x, targets, lambda = 0) {
+  Phi <- design(x)
+  solve(lambda * diag(ncol(Phi)) + t(Phi) %*% Phi, t(Phi) %*% targets)
+}
+
+set.seed(1)
+train <- make_data(25)
+test <- make_data(1000)
+targets <- replicate(100, make_data(25)$t)
+
+predictions <- function(ln_lambda) {
+  design(test$x) %*% fit_ridge(train$x, targets, exp(ln_lambda))
+}
+
+bias_variance <- function(ln_lambda) {
+  y <- predictions(ln_lambda)
+  y_bar <- rowMeans(y)
+  tibble(bias2 = mean((y_bar - sin(2 * pi * test$x))^2),
+         variance = mean((y - y_bar)^2),
+         test_error = mean((y - test$t)^2))
+}
+
+results <- tibble(ln_lambda = seq(-3, 2, by = 0.5)) |>
+  mutate(bv = map(ln_lambda, bias_variance)) |>
+  unnest(bv) |>
+  mutate(sum = bias2 + variance)
+
+results |>
+  pivot_longer(-ln_lambda, names_to = "term", values_to = "error") |>
+  ggplot(aes(x = ln_lambda, y = error, color = term)) +
+  geom_line()
+```
+
+###
+
+Squared bias stays near zero until $\ln \lambda = 0$ and then climbs steeply, while variance falls steadily as the penalty grows. The test error curve has the same shape as the sum, lifted by the noise.
+
+### Exercise 12
+
+Improve the plot. Give the four lines readable names, add points at each $\ln \lambda$, put the legend below the plot, and give it a minimal theme. Add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: bias-and-variance-12
+#| echo: false
+learnr2::question(
+  "Improve the plot. Give the four lines readable names, add points at each ln lambda, put the legend below the plot, and give it a minimal theme. Add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: bias-and-variance-12-answer
+#| echo: true
+#| fig-alt: "Line chart of squared bias, variance, their sum, and test error against ln lambda from -3 to 2, for 100 simulated data sets. Lowering the penalty trades bias for variance, and their sum and the test error are both lowest at ln lambda = 0."
+make_data <- function(N) {
+  tibble(x = seq(0, 1, length.out = N),
+         t = sin(2 * pi * x) + rnorm(N, sd = 0.3))
+}
+
+design <- function(x, K = 24, s = 0.05) {
+  cbind(1, exp(-outer(x, seq(0, 1, length.out = K), `-`)^2 / (2 * s^2)))
+}
+
+fit_ridge <- function(x, targets, lambda = 0) {
+  Phi <- design(x)
+  solve(lambda * diag(ncol(Phi)) + t(Phi) %*% Phi, t(Phi) %*% targets)
+}
+
+set.seed(1)
+train <- make_data(25)
+test <- make_data(1000)
+targets <- replicate(100, make_data(25)$t)
+
+predictions <- function(ln_lambda) {
+  design(test$x) %*% fit_ridge(train$x, targets, exp(ln_lambda))
+}
+
+bias_variance <- function(ln_lambda) {
+  y <- predictions(ln_lambda)
+  y_bar <- rowMeans(y)
+  tibble(bias2 = mean((y_bar - sin(2 * pi * test$x))^2),
+         variance = mean((y - y_bar)^2),
+         test_error = mean((y - test$t)^2))
+}
+
+results <- tibble(ln_lambda = seq(-3, 2, by = 0.5)) |>
+  mutate(bv = map(ln_lambda, bias_variance)) |>
+  unnest(bv) |>
+  mutate(sum = bias2 + variance)
+
+results |>
+  rename(`Bias squared` = bias2, Variance = variance,
+         `Test error` = test_error, `Bias squared + variance` = sum) |>
+  pivot_longer(-ln_lambda, names_to = "term", values_to = "error") |>
+  ggplot(aes(x = ln_lambda, y = error, color = term)) +
+  geom_line() +
+  geom_point() +
+  theme_minimal() +
+  theme(legend.position = "bottom") +
+  labs(
+    title = "Bias, Variance, and Test Error by Penalty",
+    subtitle = "A smaller penalty trades bias for variance, and their sum and the\ntest error are both lowest at ln lambda = 0",
+    x = "ln lambda",
+    y = "Mean squared error",
+    color = NULL,
+    caption = "Source: 100 simulated data sets of 25 points, seed 1"
+  )
+```
+
+###
+
+The book draws the same picture, its Figure 3.6, with the best $\ln \lambda$ near $-0.31$ rather than 0, because its basis functions and data differ from ours. The decomposition needs many data sets, though, and an analyst with 100 of them would do better to pool them into one large training set, which is why the book turns next to a Bayesian treatment that works with the single data set you have.
+
+### Exercise 13
+
+Commit `analysis.qmd` with the message below, and push.
+
+```default
+Split test error into bias and variance
+```
+
+In the bash Terminal, run `git log --oneline -3`. CP/CR.
+
+```{r}
+#| label: bias-and-variance-13
+#| echo: false
+learnr2::question(
+  "Commit analysis.qmd with the message below, and push. Split test error into bias and variance In the bash Terminal, run git log --oneline -3. CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+4f2c8e1 (HEAD -> main, origin/main) Split test error into bias and variance
+a93d0b7 Create analysis.qmd
+6e1f5c2 Initial commit
+```
+
+###
+
+Replace the squared penalty with a penalty on the absolute values of the weights, $\frac{\lambda}{2}\sum_j |w_j|$, and you have the *lasso* (the book's (3.29) with $q = 1$), which, once $\lambda$ is large enough, sets some weights exactly to zero. In R, the **[glmnet](https://glmnet.stanford.edu/)** package fits both the lasso and the squared-penalty fit you used here, which statisticians call *ridge regression*.
+
+## Bayesian linear regression
+
+A Bayesian treats the weights as uncertain: a prior over $\mathbf{w}$, multiplied by the likelihood of the data, gives a posterior. You will watch the posterior for a straight line sharpen as points arrive, see its predictions grow uncertain away from the data, and let the evidence, the probability of the data under each model, choose a polynomial's order.
+
+### Exercise 1
+
+Start a new chunk. Set the seed to 1 and make `line`, a tibble of 20 points: `x`, drawn uniformly between $-1$ and 1, and `t`, equal to $-0.3 + 0.5x$ plus Gaussian noise with standard deviation 0.2. Print `line`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: bayesian-linear-regression-1
+#| echo: false
+learnr2::question(
+  "Start a new chunk. Set the seed to 1 and make line, a tibble of 20 points: x, drawn uniformly between -1 and 1, and t, equal to -0.3 + 0.5x plus Gaussian noise with standard deviation 0.2. Print line. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: bayesian-linear-regression-1-answer
+#| echo: true
+set.seed(1)
+line <- tibble(x = runif(20, -1, 1),
+               t = -0.3 + 0.5 * x + rnorm(20, sd = 0.2))
+
+line
+```
+
+###
+
+The book uses this recipe, with true weights $a_0 = -0.3$ and $a_1 = 0.5$, because a model with only two weights, $y(x, \mathbf{w}) = w_0 + w_1 x$, has a posterior you can picture in a plane. Treat the noise as known: its precision, the inverse of its variance, is $\beta = 1/0.2^2 = 25$.
+
+### Exercise 2
+
+With a Gaussian prior $p(\mathbf{w}) = \mathcal{N}(\mathbf{w}|\mathbf{m}_0, \mathbf{S}_0)$, the posterior is Gaussian too, $\mathcal{N}(\mathbf{w}|\mathbf{m}_N, \mathbf{S}_N)$, with $\mathbf{S}_N^{-1} = \mathbf{S}_0^{-1} + \beta\boldsymbol{\Phi}^T\boldsymbol{\Phi}$ and $\mathbf{m}_N = \mathbf{S}_N(\mathbf{S}_0^{-1}\mathbf{m}_0 + \beta\boldsymbol{\Phi}^T\mathbf{t})$ (the book's (3.50) and (3.51)).
+
+Add a function, `posterior()`, that takes a design matrix `Phi`, `targets`, a prior mean `m0`, a prior covariance `S0`, and `beta`, and returns a list holding the posterior mean `m` and covariance `S`. Below the code that makes `line`, replace the line that prints it with the posterior from all 20 points, using a design matrix whose columns are 1 and `x`, a prior mean of zero, a prior covariance of $\mathbf{I}/2$, and $\beta = 25$. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: bayesian-linear-regression-2
+#| echo: false
+learnr2::question(
+  "With a Gaussian prior p(w) = N(w | m_0, S_0), the posterior is Gaussian too, N(w | m_N, S_N), with S_N^-1 = S_0^-1 + beta Phi^T Phi and m_N = S_N (S_0^-1 m_0 + beta Phi^T t) (the book's (3.50) and (3.51)). Add a function, posterior(), that takes a design matrix Phi, targets, a prior mean m0, a prior covariance S0, and beta, and returns a list holding the posterior mean m and covariance S. Below the code that makes line, replace the line that prints it with the posterior from all 20 points, using a design matrix whose columns are 1 and x, a prior mean of zero, a prior covariance of I/2, and beta = 25. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: bayesian-linear-regression-2-answer
+#| echo: true
+posterior <- function(Phi, targets, m0, S0, beta) {
+  S <- solve(solve(S0) + beta * t(Phi) %*% Phi)
+  m <- S %*% (solve(S0) %*% m0 + beta * t(Phi) %*% targets)
+  list(m = m[, 1], S = S)
+}
+
+set.seed(1)
+line <- tibble(x = runif(20, -1, 1),
+               t = -0.3 + 0.5 * x + rnorm(20, sd = 0.2))
+
+posterior(outer(line$x, 0:1, `^`), line$t, c(0, 0), diag(2) / 2, 25)
+```
+
+###
+
+The prior covariance $\mathbf{I}/2$ is the book's choice, $\mathbf{I}/\alpha$ with precision $\alpha = 2$. The posterior mean puts the intercept at $-0.269$, near the true $-0.3$, but the slope at 0.336, two posterior standard deviations ($\sqrt{0.00635} = 0.080$) below the true 0.5, because these 20 noisy points happen to trend more gently than the line that made them.
+
+### Exercise 3
+
+Keep `posterior()` and `line`. Replace the posterior with a table that shows, for the first $n = 0$, 1, 2, and 20 points of `line`, the posterior mean and standard deviation of each weight. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: bayesian-linear-regression-3
+#| echo: false
+learnr2::question(
+  "Keep posterior() and line. Replace the posterior with a table that shows, for the first n = 0, 1, 2, and 20 points of line, the posterior mean and standard deviation of each weight. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: bayesian-linear-regression-3-answer
+#| echo: true
+posterior <- function(Phi, targets, m0, S0, beta) {
+  S <- solve(solve(S0) + beta * t(Phi) %*% Phi)
+  m <- S %*% (solve(S0) %*% m0 + beta * t(Phi) %*% targets)
+  list(m = m[, 1], S = S)
+}
+
+set.seed(1)
+line <- tibble(x = runif(20, -1, 1),
+               t = -0.3 + 0.5 * x + rnorm(20, sd = 0.2))
+
+tibble(n = c(0, 1, 2, 20)) |>
+  mutate(post = map(n, \(n) posterior(outer(head(line$x, n), 0:1, `^`),
+                                      head(line$t, n), c(0, 0), diag(2) / 2, 25)),
+         mean_w0 = map_dbl(post, \(p) p$m[1]),
+         mean_w1 = map_dbl(post, \(p) p$m[2]),
+         sd_w0 = map_dbl(post, \(p) sqrt(p$S[1, 1])),
+         sd_w1 = map_dbl(post, \(p) sqrt(p$S[2, 2]))) |>
+  select(-post)
+```
+
+###
+
+With no data the posterior is the prior, with standard deviation 0.707 for each weight. One point pins down the line's height near it, so $w_0$'s standard deviation halves to 0.340 while $w_1$'s barely moves, to 0.645, and after two points close together, at $x = -0.469$ and $-0.256$, the slope's mean even has the wrong sign, $-0.0394$.
+
+### Exercise 4
+
+Keep `posterior()` and `line`. Replace the table with code that starts from the prior, a mean of zero and a covariance of $\mathbf{I}/2$, and then updates it one point at a time through all 20 points of `line`, using each posterior as the prior for the next point. Print the final posterior. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: bayesian-linear-regression-4
+#| echo: false
+learnr2::question(
+  "Keep posterior() and line. Replace the table with code that starts from the prior, a mean of zero and a covariance of I/2, and then updates it one point at a time through all 20 points of line, using each posterior as the prior for the next point. Print the final posterior. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: bayesian-linear-regression-4-answer
+#| echo: true
+posterior <- function(Phi, targets, m0, S0, beta) {
+  S <- solve(solve(S0) + beta * t(Phi) %*% Phi)
+  m <- S %*% (solve(S0) %*% m0 + beta * t(Phi) %*% targets)
+  list(m = m[, 1], S = S)
+}
+
+set.seed(1)
+line <- tibble(x = runif(20, -1, 1),
+               t = -0.3 + 0.5 * x + rnorm(20, sd = 0.2))
+
+post <- list(m = c(0, 0), S = diag(2) / 2)
+for (n in 1:20) {
+  post <- posterior(outer(line$x[n], 0:1, `^`), line$t[n], post$m, post$S, 25)
+}
+
+post
+```
+
+###
+
+Twenty updates of one point each give the same mean and covariance, to every printed digit, as one update with all 20 points in Exercise 2. Bayesian learning is sequential by nature, so data can arrive in a stream and be discarded once absorbed, where least squares would need a separate on-line method, such as the *least-mean-squares* algorithm, a small gradient step after each point (the book's (3.23)).
+
+### Exercise 5
+
+As the prior grows flat, $\alpha \to 0$, the posterior mean approaches the least squares weights.
+
+Keep `posterior()` and `line`. Replace the sequential updates with a table of two columns, one row per weight: the posterior mean from all 20 points with a prior covariance of $10^8\,\mathbf{I}$, and the coefficients from `lm()`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: bayesian-linear-regression-5
+#| echo: false
+learnr2::question(
+  "As the prior grows flat, alpha -> 0, the posterior mean approaches the least squares weights. Keep posterior() and line. Replace the sequential updates with a table of two columns, one row per weight: the posterior mean from all 20 points with a prior covariance of 10^8 I, and the coefficients from lm(). Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: bayesian-linear-regression-5-answer
+#| echo: true
+posterior <- function(Phi, targets, m0, S0, beta) {
+  S <- solve(solve(S0) + beta * t(Phi) %*% Phi)
+  m <- S %*% (solve(S0) %*% m0 + beta * t(Phi) %*% targets)
+  list(m = m[, 1], S = S)
+}
+
+set.seed(1)
+line <- tibble(x = runif(20, -1, 1),
+               t = -0.3 + 0.5 * x + rnorm(20, sd = 0.2))
+
+tibble(ours = posterior(outer(line$x, 0:1, `^`), line$t, c(0, 0),
+                        diag(2) * 1e8, 25)$m,
+       lm = coef(lm(t ~ x, data = line)))
+```
+
+###
+
+With the flat prior both columns read $-0.271$ and 0.341, while the prior with $\alpha = 2$ pulled them toward zero, to $-0.269$ and 0.336. The log posterior is the sum-of-squares error plus a squared penalty, so the posterior mean is the ridge fit of the first topic with $\lambda = \alpha/\beta$ (the book's (3.55)), here $2/25 = 0.08$.
+
+### Exercise 6
+
+Keep `posterior()` and the code that makes `line`. Replace the table with a plot of six lines drawn at random from the posterior after the first $n = 0$, 1, 2, and 20 points, with one panel for each $n$ showing the points seen so far, and both axes running from $-1$ to 1. Draw the weights with `mvrnorm()` from the **[MASS](https://cran.r-project.org/package=MASS)** package. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: bayesian-linear-regression-6
+#| echo: false
+learnr2::question(
+  "Keep posterior() and the code that makes line. Replace the table with a plot of six lines drawn at random from the posterior after the first n = 0, 1, 2, and 20 points, with one panel for each n showing the points seen so far, and both axes running from -1 to 1. Draw the weights with mvrnorm() from the MASS package. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: bayesian-linear-regression-6-answer
+#| echo: true
+#| fig-alt: "Four panels, for n = 0, 1, 2, and 20 points seen, each showing six straight lines drawn from the posterior over x and t from -1 to 1, with the points seen so far. With no points the lines run in all directions, with one or two they pass near the points, and with 20 they nearly coincide."
+posterior <- function(Phi, targets, m0, S0, beta) {
+  S <- solve(solve(S0) + beta * t(Phi) %*% Phi)
+  m <- S %*% (solve(S0) %*% m0 + beta * t(Phi) %*% targets)
+  list(m = m[, 1], S = S)
+}
+
+set.seed(1)
+line <- tibble(x = runif(20, -1, 1),
+               t = -0.3 + 0.5 * x + rnorm(20, sd = 0.2))
+
+draws <- tibble(n = c(0, 1, 2, 20)) |>
+  mutate(w = map(n, \(n) {
+    post <- posterior(outer(head(line$x, n), 0:1, `^`), head(line$t, n),
+                      c(0, 0), diag(2) / 2, 25)
+    MASS::mvrnorm(6, post$m, post$S) |>
+      as_tibble(.name_repair = \(names) c("w0", "w1"))
+  })) |>
+  unnest(w)
+
+seen <- tibble(n = c(0, 1, 2, 20)) |>
+  mutate(points = map(n, \(n) head(line, n))) |>
+  unnest(points)
+
+ggplot() +
+  geom_abline(data = draws, aes(intercept = w0, slope = w1)) +
+  geom_point(data = seen, aes(x = x, y = t)) +
+  facet_wrap(~ n, labeller = label_both) +
+  coord_cartesian(xlim = c(-1, 1), ylim = c(-1, 1))
+```
+
+###
+
+Before any data, the lines run every which way. Each point the model sees forces the lines to pass close to it, within a distance set by the noise, and after 20 points the six lines nearly coincide, the picture of a posterior that, given unlimited data, would collapse onto a single line.
+
+### Exercise 7
+
+The predictive distribution for a new input $x$ is Gaussian, with mean $\mathbf{m}_N^T\boldsymbol{\phi}(x)$ and variance $\sigma_N^2(x) = \frac{1}{\beta} + \boldsymbol{\phi}(x)^T\mathbf{S}_N\boldsymbol{\phi}(x)$ (the book's (3.58) and (3.59)).
+
+Return to the sine data. Keep `posterior()`, and replace the rest of the chunk with a function, `predictive()`, that takes new inputs `x_new`, a tibble of training data, `alpha`, and `beta`, and returns a tibble of `x`, the predictive `mean`, and its standard deviation, `sd`. Use the design matrix `design(x, K = 9, s = 0.1)`, from the first topic's chunk, and a prior with mean zero and covariance $\mathbf{I}/\alpha$. Then make `half`, the 13 points of `train` with `x` at most 0.5, and print the predictive distribution for `half` at `x` = $-0.5$, 0, 0.25, 0.5, 0.75, 1, and 1.5, with $\alpha = 2$ and $\beta = 1/0.3^2$. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: bayesian-linear-regression-7
+#| echo: false
+learnr2::question(
+  "The predictive distribution for a new input x is Gaussian, with mean m_N^T phi(x) and variance sigma_N^2(x) = 1/beta + phi(x)^T S_N phi(x) (the book's (3.58) and (3.59)). Return to the sine data. Keep posterior(), and replace the rest of the chunk with a function, predictive(), that takes new inputs x_new, a tibble of training data, alpha, and beta, and returns a tibble of x, the predictive mean, and its standard deviation, sd. Use the design matrix design(x, K = 9, s = 0.1), from the first topic's chunk, and a prior with mean zero and covariance I/alpha. Then make half, the 13 points of train with x at most 0.5, and print the predictive distribution for half at x = -0.5, 0, 0.25, 0.5, 0.75, 1, and 1.5, with alpha = 2 and beta = 1/0.3^2. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: bayesian-linear-regression-7-answer
+#| echo: true
+posterior <- function(Phi, targets, m0, S0, beta) {
+  S <- solve(solve(S0) + beta * t(Phi) %*% Phi)
+  m <- S %*% (solve(S0) %*% m0 + beta * t(Phi) %*% targets)
+  list(m = m[, 1], S = S)
+}
+
+predictive <- function(x_new, data, alpha, beta) {
+  post <- posterior(design(data$x, K = 9, s = 0.1), data$t,
+                    rep(0, 10), diag(10) / alpha, beta)
+  Phi_new <- design(x_new, K = 9, s = 0.1)
+  tibble(x = x_new,
+         mean = (Phi_new %*% post$m)[, 1],
+         sd = sqrt(1 / beta + rowSums((Phi_new %*% post$S) * Phi_new)))
+}
+
+half <- filter(train, x <= 0.5)
+
+predictive(c(-0.5, 0, 0.25, 0.5, 0.75, 1, 1.5), half, 2, 1 / 0.3^2)
+```
+
+###
+
+Where `half` has data, from 0 to 0.5, the standard deviation is 0.339 to 0.376, little more than the noise's 0.3, but at 0.75 and 1, where it has none, it is 0.947 and 0.942. The first term of $\sigma_N^2(x)$ is the noise, which no amount of data removes, and the second is the uncertainty about $\mathbf{w}$, which shrinks as data arrive.
+
+### Exercise 8
+
+Keep both functions and `half`. Replace the printed table with a plot of the predictive mean as a line, with a shaded band one standard deviation either side, for `x` from $-0.5$ to 1.5 in steps of 0.01. Show it in two panels, one for `half` and one for all 25 points of `train`, and draw the true curve, $\sin(2\pi x)$, as a dashed line in each. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: bayesian-linear-regression-8
+#| echo: false
+learnr2::question(
+  "Keep both functions and half. Replace the printed table with a plot of the predictive mean as a line, with a shaded band one standard deviation either side, for x from -0.5 to 1.5 in steps of 0.01. Show it in two panels, one for half and one for all 25 points of train, and draw the true curve, sin(2 pi x), as a dashed line in each. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: bayesian-linear-regression-8-answer
+#| echo: true
+#| fig-alt: "Two panels of the predictive mean and a band of one standard deviation against x from -0.5 to 1.5, with the true sine curve dashed, for 13 points with x up to 0.5 and for all 25 points. The band is narrow where there are data, widens beyond x = 0.5 when only half the data are used, and narrows again beyond x = 1.2, where it misses the sine curve."
+posterior <- function(Phi, targets, m0, S0, beta) {
+  S <- solve(solve(S0) + beta * t(Phi) %*% Phi)
+  m <- S %*% (solve(S0) %*% m0 + beta * t(Phi) %*% targets)
+  list(m = m[, 1], S = S)
+}
+
+predictive <- function(x_new, data, alpha, beta) {
+  post <- posterior(design(data$x, K = 9, s = 0.1), data$t,
+                    rep(0, 10), diag(10) / alpha, beta)
+  Phi_new <- design(x_new, K = 9, s = 0.1)
+  tibble(x = x_new,
+         mean = (Phi_new %*% post$m)[, 1],
+         sd = sqrt(1 / beta + rowSums((Phi_new %*% post$S) * Phi_new)))
+}
+
+half <- filter(train, x <= 0.5)
+
+grid <- seq(-0.5, 1.5, by = 0.01)
+bind_rows(`x up to 0.5` = predictive(grid, half, 2, 1 / 0.3^2),
+          `all 25 points` = predictive(grid, train, 2, 1 / 0.3^2),
+          .id = "data") |>
+  ggplot(aes(x = x, y = mean)) +
+  geom_ribbon(aes(ymin = mean - sd, ymax = mean + sd), alpha = 0.3) +
+  geom_line() +
+  geom_function(fun = \(x) sin(2 * pi * x), linetype = "dashed") +
+  facet_wrap(~ data, ncol = 1)
+```
+
+###
+
+With half the data, the band widens to about $\pm 1$ just past $x = 0.5$, yet beyond $x = 1.2$ it narrows again, though no data lie there, and it misses the true curve's peak at $x = 1.25$. Far from the centres of the bumps every $\phi_j(x)$ is zero except the constant, so only the noise and the uncertainty in $w_0$ remain, an overconfidence the book cures in Chapter 6 with Gaussian processes.
+
+### Exercise 9
+
+The *evidence* for a model is the probability of the targets with the weights averaged out over the prior. For prior precision $\alpha$ and noise precision $\beta$, its log is $\ln p(\mathbf{t}|\alpha, \beta) = \frac{M}{2}\ln\alpha + \frac{N}{2}\ln\beta - E(\mathbf{m}_N) - \frac{1}{2}\ln|\mathbf{A}| - \frac{N}{2}\ln(2\pi)$ (the book's (3.86)), where $M$ is the number of weights, $\mathbf{A} = \alpha\mathbf{I} + \beta\boldsymbol{\Phi}^T\boldsymbol{\Phi}$, $\mathbf{m}_N = \beta\mathbf{A}^{-1}\boldsymbol{\Phi}^T\mathbf{t}$, and $E(\mathbf{m}_N) = \frac{\beta}{2}\|\mathbf{t} - \boldsymbol{\Phi}\mathbf{m}_N\|^2 + \frac{\alpha}{2}\mathbf{m}_N^T\mathbf{m}_N$.
+
+Replace the code in that chunk with a function, `log_evidence()`, that takes a design matrix `Phi`, `targets`, `alpha`, and `beta`, and returns this log evidence. Then set the seed to 1, use `make_data()` to make `train_10`, with 10 points, the data of the Introduction tutorial, and make a table of the log evidence of the polynomial of each order from 0 to 9, whose design matrix has columns `x` to the powers 0 through that order, with $\alpha = 0.005$ and $\beta = 1/0.3^2$. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: bayesian-linear-regression-9
+#| echo: false
+learnr2::question(
+  "The evidence for a model is the probability of the targets with the weights averaged out over the prior. For prior precision alpha and noise precision beta, its log is ln p(t | alpha, beta) = M/2 ln alpha + N/2 ln beta - E(m_N) - 1/2 ln |A| - N/2 ln(2 pi) (the book's (3.86)), where M is the number of weights, A = alpha I + beta Phi^T Phi, m_N = beta A^-1 Phi^T t, and E(m_N) = beta/2 ||t - Phi m_N||^2 + alpha/2 m_N^T m_N. Replace the code in that chunk with a function, log_evidence(), that takes a design matrix Phi, targets, alpha, and beta, and returns this log evidence. Then set the seed to 1, use make_data() to make train_10, with 10 points, the data of the Introduction tutorial, and make a table of the log evidence of the polynomial of each order from 0 to 9, whose design matrix has columns x to the powers 0 through that order, with alpha = 0.005 and beta = 1/0.3^2. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: bayesian-linear-regression-9-answer
+#| echo: true
+log_evidence <- function(Phi, targets, alpha, beta) {
+  M <- ncol(Phi)
+  N <- nrow(Phi)
+  A <- alpha * diag(M) + beta * t(Phi) %*% Phi
+  m <- beta * solve(A, t(Phi) %*% targets)
+  E <- beta / 2 * sum((targets - Phi %*% m)^2) + alpha / 2 * sum(m^2)
+  M / 2 * log(alpha) + N / 2 * log(beta) - E -
+    determinant(A)$modulus[1] / 2 - N / 2 * log(2 * pi)
+}
+
+set.seed(1)
+train_10 <- make_data(10)
+
+tibble(order = 0:9) |>
+  mutate(log_evidence = map_dbl(order, \(order) {
+    log_evidence(outer(train_10$x, 0:order, `^`), train_10$t, 0.005, 1 / 0.3^2)
+  }))
+```
+
+###
+
+The log evidence rises from $-28.4$ at order 0 to $-24.1$ at order 1, dips to $-26.4$ at order 2, and leaps to $-16.6$ at order 3. A quadratic term barely improves the fit, because $\sin(2\pi x)$ is odd about $x = 0.5$ and has no even part there, so the evidence charges the extra weight's cost and gets little back.
+
+### Exercise 10
+
+Keep `log_evidence()` and `train_10`. Add a second column to the table, `log_likelihood`: the log likelihood (the book's (3.11)) of the polynomial of each order at its least squares weights, with the same $\beta$. Find the residuals with `lm.fit()`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: bayesian-linear-regression-10
+#| echo: false
+learnr2::question(
+  "Keep log_evidence() and train_10. Add a second column to the table, log_likelihood: the log likelihood (the book's (3.11)) of the polynomial of each order at its least squares weights, with the same beta. Find the residuals with lm.fit(). Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: bayesian-linear-regression-10-answer
+#| echo: true
+log_evidence <- function(Phi, targets, alpha, beta) {
+  M <- ncol(Phi)
+  N <- nrow(Phi)
+  A <- alpha * diag(M) + beta * t(Phi) %*% Phi
+  m <- beta * solve(A, t(Phi) %*% targets)
+  E <- beta / 2 * sum((targets - Phi %*% m)^2) + alpha / 2 * sum(m^2)
+  M / 2 * log(alpha) + N / 2 * log(beta) - E -
+    determinant(A)$modulus[1] / 2 - N / 2 * log(2 * pi)
+}
+
+set.seed(1)
+train_10 <- make_data(10)
+
+tibble(order = 0:9) |>
+  mutate(Phi = map(order, \(order) outer(train_10$x, 0:order, `^`)),
+         log_evidence = map_dbl(Phi, \(Phi) {
+           log_evidence(Phi, train_10$t, 0.005, 1 / 0.3^2)
+         }),
+         log_likelihood = map_dbl(Phi, \(Phi) {
+           sum(dnorm(lm.fit(Phi, train_10$t)$residuals, sd = 0.3, log = TRUE))
+         })) |>
+  select(-Phi)
+```
+
+###
+
+The best-fit log likelihood rises with every order, to 2.85 at order 9, where the polynomial threads all ten points, so maximum likelihood always picks the most complex model. The log evidence instead peaks at order 4, $-16.2$, and falls to $-17.6$ at order 9.
+
+### Exercise 11
+
+Below the code that makes the table, replace the printed table with a plot of both columns against the polynomial's order, one colored line for each. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: bayesian-linear-regression-11
+#| echo: false
+learnr2::question(
+  "Below the code that makes the table, replace the printed table with a plot of both columns against the polynomial's order, one colored line for each. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: bayesian-linear-regression-11-answer
+#| echo: true
+#| fig-alt: "Line chart of log_evidence and log_likelihood against polynomial order from 0 to 9. Log_likelihood rises with almost every order to about 3, while log_evidence jumps at order 3 and then drifts down, so the gap between them widens."
+log_evidence <- function(Phi, targets, alpha, beta) {
+  M <- ncol(Phi)
+  N <- nrow(Phi)
+  A <- alpha * diag(M) + beta * t(Phi) %*% Phi
+  m <- beta * solve(A, t(Phi) %*% targets)
+  E <- beta / 2 * sum((targets - Phi %*% m)^2) + alpha / 2 * sum(m^2)
+  M / 2 * log(alpha) + N / 2 * log(beta) - E -
+    determinant(A)$modulus[1] / 2 - N / 2 * log(2 * pi)
+}
+
+set.seed(1)
+train_10 <- make_data(10)
+
+tibble(order = 0:9) |>
+  mutate(Phi = map(order, \(order) outer(train_10$x, 0:order, `^`)),
+         log_evidence = map_dbl(Phi, \(Phi) {
+           log_evidence(Phi, train_10$t, 0.005, 1 / 0.3^2)
+         }),
+         log_likelihood = map_dbl(Phi, \(Phi) {
+           sum(dnorm(lm.fit(Phi, train_10$t)$residuals, sd = 0.3, log = TRUE))
+         })) |>
+  select(-Phi) |>
+  pivot_longer(-order, names_to = "measure", values_to = "value") |>
+  ggplot(aes(x = order, y = value, color = measure)) +
+  geom_line()
+```
+
+###
+
+The gap between the lines is the price the evidence charges for complexity, and it grows from about 5 at order 0 to about 20 at order 9. In the book's rough approximation (3.72), each weight adds a penalty of $\ln(\Delta w_{\text{posterior}}/\Delta w_{\text{prior}})$, negative because the data squeeze each weight's plausible range far inside the prior's.
+
+### Exercise 12
+
+Improve the plot. Give the two lines readable names, add points, show every order on the x-axis, put the legend below the plot, and give it a minimal theme. Add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: bayesian-linear-regression-12
+#| echo: false
+learnr2::question(
+  "Improve the plot. Give the two lines readable names, add points, show every order on the x-axis, put the legend below the plot, and give it a minimal theme. Add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: bayesian-linear-regression-12-answer
+#| echo: true
+#| fig-alt: "Line chart of the log evidence and the best-fit log likelihood against polynomial order from 0 to 9, for ten simulated points. The likelihood keeps rising with order, but the evidence jumps at order 3, peaks at order 4, and then declines."
+log_evidence <- function(Phi, targets, alpha, beta) {
+  M <- ncol(Phi)
+  N <- nrow(Phi)
+  A <- alpha * diag(M) + beta * t(Phi) %*% Phi
+  m <- beta * solve(A, t(Phi) %*% targets)
+  E <- beta / 2 * sum((targets - Phi %*% m)^2) + alpha / 2 * sum(m^2)
+  M / 2 * log(alpha) + N / 2 * log(beta) - E -
+    determinant(A)$modulus[1] / 2 - N / 2 * log(2 * pi)
+}
+
+set.seed(1)
+train_10 <- make_data(10)
+
+tibble(order = 0:9) |>
+  mutate(Phi = map(order, \(order) outer(train_10$x, 0:order, `^`)),
+         `Log evidence` = map_dbl(Phi, \(Phi) {
+           log_evidence(Phi, train_10$t, 0.005, 1 / 0.3^2)
+         }),
+         `Best-fit log likelihood` = map_dbl(Phi, \(Phi) {
+           sum(dnorm(lm.fit(Phi, train_10$t)$residuals, sd = 0.3, log = TRUE))
+         })) |>
+  select(-Phi) |>
+  pivot_longer(-order, names_to = "measure", values_to = "value") |>
+  ggplot(aes(x = order, y = value, color = measure)) +
+  geom_line() +
+  geom_point() +
+  scale_x_continuous(breaks = 0:9) +
+  theme_minimal() +
+  theme(legend.position = "bottom") +
+  labs(
+    title = "Evidence and Likelihood by Polynomial Order",
+    subtitle = "The best fit keeps improving with order, but the evidence jumps at\norder 3, peaks at order 4, and then declines",
+    x = "Polynomial order M",
+    y = "Log probability density of the targets",
+    color = NULL,
+    caption = "Source: 10 simulated points from sin(2 pi x) plus noise, seed 1"
+  )
+```
+
+###
+
+Orders 3 and 4 differ in log evidence by only 0.4, a *Bayes factor*, the ratio of two models' evidence, of about 1.5, too small to choose between them, though the book's data favor order 3. Maximized over $\alpha$ and $\beta$ instead of the order, the same evidence sets the penalty from the training data alone, a method statisticians call *empirical Bayes* and the book calls the *evidence approximation* (its Section 3.5).
+
+## Summary
+
+This tutorial covered Chapter 3: Linear Models for Regression from [*Pattern Recognition and Machine Learning*](https://www.microsoft.com/en-us/research/people/cmbishop/prml-book/) by Christopher M. Bishop. You have fitted a model built from Gaussian basis functions with matrix algebra, refitted it to 100 simulated data sets to split its error into bias and variance, updated the posterior over a line's weights one point at a time, watched the predictive distribution widen away from the data, and let the evidence choose a polynomial's order from the training data alone.
+
+For more on basis expansions, ridge regression, the lasso, and the bias-variance trade-off, read Chapters 3, 5, and 7 of [*The Elements of Statistical Learning*](https://hastie.su.domains/ElemStatLearn/) by Trevor Hastie, Robert Tibshirani, and Jerome Friedman, which the chapter cites. For the evidence and Occam's razor, read Chapter 28 of [*Information Theory, Inference, and Learning Algorithms*](https://www.inference.org.uk/itila/book.html) by David MacKay, whose papers the chapter follows.
+
+### Exercise 1
+
+Render one last time. Your page should show your two plots. Commit and push.
+
+Open your repo on GitHub, click `analysis.qmd`, and paste the URL of that page below.
+
+```{r}
+#| label: summary-1
+#| echo: false
+learnr2::question(
+  "Render one last time. Your page should show your two plots. Commit and push. Open your repo on GitHub, click analysis.qmd, and paste the URL of that page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://github.com/your-github-username/linear-regression/blob/main/analysis.qmd
+```
+
+###
+
+The predictive mean is a weighted sum of the training targets, $y(x, \mathbf{m}_N) = \sum_{n} k(x, x_n)\, t_n$, with weights given by the *equivalent kernel* $k(x, x') = \beta\boldsymbol{\phi}(x)^T\mathbf{S}_N\boldsymbol{\phi}(x')$ (the book's (3.61) and (3.62)). The kernel is largest for training points near $x$, even for global bases such as polynomials, and starting from a kernel rather than from basis functions leads to the Gaussian processes of Chapter 6.
+
+### Exercise 2
+
+Publish your analysis to GitHub Pages. In a bash Terminal, run:
+
+```bash
+quarto publish gh-pages analysis.qmd
+```
+
+Paste the URL of your published page below.
+
+```{r}
+#| label: summary-2
+#| echo: false
+learnr2::question(
+  "Publish your analysis to GitHub Pages. In a bash Terminal, run: quarto publish gh-pages analysis.qmd. Paste the URL of your published page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://your-github-username.github.io/linear-regression/
+```
+
+###
+
+Basis functions fixed before the data are seen must cover the whole input space, and the number needed grows fast, often exponentially, with its dimension, the curse of dimensionality of Chapter 1. Real data help, because they tend to lie near a surface of few dimensions, which radial basis function networks, support vector machines, and neural networks exploit by placing or adapting their basis functions where the data are.
+
+## Your Answers
+
+```{r}
+#| label: your-answers-1
+#| echo: false
+learnr2::question(
+  "How many minutes, approximately, did it take you to complete this
+  tutorial? For example, an hour and a half would be 90 minutes.",
+  type = "reflection_editable",
+  validate = "integer"
+)
+```
+
+```{r}
+#| label: your-answers-2
+#| echo: false
+learnr2::download_answers_button(filename_prefix = "linear-regression")
+```

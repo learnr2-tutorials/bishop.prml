@@ -25,6 +25,7 @@ Imports:
     learnr2
 Suggests:
     knitr,
+    MASS,
     quarto,
     testthat,
     tidyverse
