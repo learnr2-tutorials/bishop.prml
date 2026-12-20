@@ -170,6 +170,8 @@
 <strong>Package quirks.</strong> e1071 reports an SVM’s w and b with the opposite sign when the first row’s class is the negative one; kernlab’s <code>rbfdot(sigma)</code> plays the role of gamma, not of the book’s σ; <code><a href="https://rdrr.io/pkg/quadprog/man/solve.QP.html" class="external-link">quadprog::solve.QP</a></code> needs 1e-8 added to the diagonal. kernlab masks <code><a href="https://scales.r-lib.org/reference/alpha.html" class="external-link">ggplot2::alpha</a></code> and <code><a href="https://purrr.tidyverse.org/reference/cross.html" class="external-link">purrr::cross</a></code>, and e1071 masks <code><a href="https://ggplot2.tidyverse.org/reference/element.html" class="external-link">ggplot2::element</a></code>.</li>
 <li>
 <strong>Load mclust before the tidyverse</strong>: it exports <code>map()</code> and <code>count()</code>, which would otherwise hide purrr’s and dplyr’s. Name our own helpers so they do not clash with a package’s (<code>e_step()</code>, not mclust’s <code>estep()</code>).</li>
+<li>
+<strong>Misprinted equations.</strong> Where the book prints an equation wrongly, the prompt gives the corrected form, marked “(the book’s (10.29), corrected)”, and a drop says what differs and how the correction was checked. Known so far: (10.29) (a_N = a_0 + (N + 1)/2), (10.164) (signs of the m_N and m_0 terms), (13.68) and (13.100).</li>
 </ul></div>
 <div class="section level2">
 <h2 id="discoveries-already-made">Discoveries already made<a class="anchor" aria-label="anchor" href="#discoveries-already-made"></a></h2>
@@ -198,6 +200,10 @@
 <strong>Chapter 13.</strong> Dishonest casino (300 rolls, seed 1): reading each roll alone names the die right 71.3% of the time, forward-backward 79.7%, Viterbi 74.0%; short loaded runs hold a large share of the errors. Random walk: RMS error 2.86 raw, 1.71 for the best moving average, 1.53 Kalman filter, 1.15 smoother. Nile: an ML fit by <code><a href="https://rdrr.io/r/stats/optim.html" class="external-link">optim()</a></code> matches <code><a href="https://rdrr.io/r/stats/StructTS.html" class="external-link">StructTS()</a></code>; the level falls from about 1,100 to about 850 around 1899, and the smoother turns down years before the filter.</li>
 <li>
 <strong>Chapter 12.</strong> <code>USJudgeRatings</code>: the eleven ratings correlate at 0.74 to 0.99, the first component carries 84.8% of the variance and the second is almost pure <code>CONT</code>; reconstruction error equals the sum of the eigenvalues left out. Simulated PPCA data (M = 3): EM matches the closed form in WWᵀ though not in W; validation reconstruction error falls with every M while validation likelihood peaks at M = 3.</li>
+<li>
+<strong>Chapter 10.</strong> Correlated Gaussian (rho = 0.9): the factorized q minimizing KL(q||p) has sd 0.436 against the true 1, while KL(p||q) recovers the marginals. Gaussian mean and precision: the factorized q matches the exact posterior means but cannot tilt (sd of mu 0.238 at every tau). Variational logistic regression (30 points): the bound rises every iteration; its slope (1.60) is nearer the exact 1.69 than Laplace’s 1.53, but its sd (0.27) is far below the exact 0.47.</li>
+<li>
+<strong>Chapter 11.</strong> Gamma(10, 1) target with a Cauchy proposal: at every proposal width, importance sampling’s effective share beats rejection’s acceptance rate (best 77.0% at b = 2 against 59.2% at b = 3.36; the book’s b = sqrt(19) gives 54.2%). Correlated bivariate Gaussian: Metropolis’s effective sample size peaks at a step of 2 though acceptance falls; Gibbs follows n(1 - rho²)/(1 + rho²), from 10,000 at rho = 0 to 125 at 0.99, about ten times Metropolis.</li>
 </ul></div>
 <div class="section level2">
 <h2 id="departures-from-the-guide">Departures from the guide<a class="anchor" aria-label="anchor" href="#departures-from-the-guide"></a></h2>

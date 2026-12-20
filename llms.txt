@@ -146,6 +146,29 @@ Each is listed here when it is added.
   at a local minimum (J near 64 instead of 56.1). The second finds that
   EM is at least 99% sure of 270 of 272 eruptions, and gives the one
   eruption K-means calls short to the long cluster.
+- *Approximate Inference* (“approximate-inference”). Chapter 10:
+  factorized (mean-field) variational inference and variational logistic
+  regression, implemented in plain R and checked against exact
+  posteriors computed on a grid. The first topic finds that the
+  factorized approximation for a Gaussian’s mean and precision gets both
+  posterior means right but cannot tilt, so it is too narrow in mu where
+  tau is small and too wide where tau is large. The second finds that
+  the Jaakkola-Jordan bound gives a variational mean of the slope closer
+  to the exact one than the Laplace approximation does, but a posterior
+  far too narrow (sd 0.27 against the exact 0.47).
+- *Sampling Methods* (“sampling-methods”). Chapter 11: inverse-CDF
+  sampling, then rejection and importance sampling of a Gamma(10, 1)
+  target with a Cauchy proposal, each coded by hand and checked against
+  [`rexp()`](https://rdrr.io/r/stats/Exponential.html),
+  [`rcauchy()`](https://rdrr.io/r/stats/Cauchy.html) and
+  [`rgamma()`](https://rdrr.io/r/stats/GammaDist.html); then Metropolis
+  and Gibbs samplers for a correlated bivariate Gaussian, checked
+  against **mcmc** and measured with **coda**. The first topic finds
+  that, at every proposal width, importance sampling’s effective sample
+  size beats the share that rejection sampling accepts. The second finds
+  that effective sample size falls nearly a hundredfold as the
+  correlation rises to 0.99, with Gibbs following the formula n(1 -
+  rho²)/(1 + rho²) and staying about ten times ahead of Metropolis.
 - *Continuous Latent Variables* (“continuous-latent-variables”). Chapter
   12: principal component analysis coded from the eigenvectors of a
   covariance matrix and checked against

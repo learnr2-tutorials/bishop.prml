@@ -166,6 +166,11 @@ Each chapter’s tutorial:
   `count()`, which would otherwise hide purrr’s and dplyr’s. Name our
   own helpers so they do not clash with a package’s (`e_step()`, not
   mclust’s `estep()`).
+- **Misprinted equations.** Where the book prints an equation wrongly,
+  the prompt gives the corrected form, marked “(the book’s (10.29),
+  corrected)”, and a drop says what differs and how the correction was
+  checked. Known so far: (10.29) (a_N = a_0 + (N + 1)/2), (10.164)
+  (signs of the m_N and m_0 terms), (13.68) and (13.100).
 
 ## Discoveries already made
 
@@ -253,6 +258,21 @@ each tutorial’s findings when it is pushed.
   the eigenvalues left out. Simulated PPCA data (M = 3): EM matches the
   closed form in WWᵀ though not in W; validation reconstruction error
   falls with every M while validation likelihood peaks at M = 3.
+- **Chapter 10.** Correlated Gaussian (rho = 0.9): the factorized q
+  minimizing KL(q\|\|p) has sd 0.436 against the true 1, while
+  KL(p\|\|q) recovers the marginals. Gaussian mean and precision: the
+  factorized q matches the exact posterior means but cannot tilt (sd of
+  mu 0.238 at every tau). Variational logistic regression (30 points):
+  the bound rises every iteration; its slope (1.60) is nearer the exact
+  1.69 than Laplace’s 1.53, but its sd (0.27) is far below the exact
+  0.47.
+- **Chapter 11.** Gamma(10, 1) target with a Cauchy proposal: at every
+  proposal width, importance sampling’s effective share beats
+  rejection’s acceptance rate (best 77.0% at b = 2 against 59.2% at b =
+  3.36; the book’s b = sqrt(19) gives 54.2%). Correlated bivariate
+  Gaussian: Metropolis’s effective sample size peaks at a step of 2
+  though acceptance falls; Gibbs follows n(1 - rho²)/(1 + rho²), from
+  10,000 at rho = 0 to 125 at 0.99, about ten times Metropolis.
 
 ## Departures from the guide
 

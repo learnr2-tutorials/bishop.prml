@@ -54,6 +54,16 @@ using AI, and submit evidence of each step.
   distortion and local minima, Gaussian mixtures, EM, likelihood
   singularities, responsibilities versus hard assignments
 
+- **Approximate Inference** (approximate-inference): Chapter 10 —
+  KL(q\|\|p) against KL(p\|\|q), factorized variational inference for a
+  Gaussian's mean and precision, the Jaakkola-Jordan bound on the
+  sigmoid, variational logistic regression compared with maximum
+  likelihood, Laplace, and the exact posterior
+
+- **Sampling Methods** (sampling-methods): Chapter 11 — inverse-CDF
+  sampling, rejection sampling, importance sampling and effective sample
+  size, Metropolis and Gibbs samplers, autocorrelation
+
 - **Continuous Latent Variables** (continuous-latent-variables): Chapter
   12 — principal component analysis, reconstruction error, probabilistic
   PCA by maximum likelihood and EM, factor analysis, choosing the number
