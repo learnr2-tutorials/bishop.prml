@@ -27,6 +27,7 @@ AI, and submit evidence of each step.
 \item \strong{Sparse Kernel Machines} (sparse-kernel-machines): Chapter 7 --- the SVM dual as a quadratic program, support vectors, soft margins and C, Gaussian kernels and gamma, the relevance vector machine and its sparsity
 \item \strong{Graphical Models} (graphical-models): Chapter 8 --- Bayesian networks, ancestral sampling, d-separation and explaining away, Markov random fields, image de-noising by iterated conditional modes
 \item \strong{Mixture Models and EM} (mixture-models-em): Chapter 9 --- K-means, distortion and local minima, Gaussian mixtures, EM, likelihood singularities, responsibilities versus hard assignments
+\item \strong{Approximate Inference} (approximate-inference): Chapter 10 --- KL(q||p) against KL(p||q), factorized variational inference for a Gaussian's mean and precision, the Jaakkola-Jordan bound on the sigmoid, variational logistic regression compared with maximum likelihood, Laplace, and the exact posterior
 \item \strong{Continuous Latent Variables} (continuous-latent-variables): Chapter 12 --- principal component analysis, reconstruction error, probabilistic PCA by maximum likelihood and EM, factor analysis, choosing the number of components
 \item \strong{Sequential Data} (sequential-data): Chapter 13 --- hidden Markov models, forward-backward, Viterbi, Kalman filter and smoother, the Nile
 }

@@ -1,0 +1,1634 @@
+---
+title: "Approximate Inference"
+subtitle: "Factorized variational approximations for Gaussians, and variational logistic regression with a bound on the sigmoid."
+format: live-html
+engine: knitr
+toc: true
+toc-depth: 2
+learnr2:
+  ordering: 10
+---
+
+{{< include _extensions/r-wasm/live/_knitr.qmd >}}
+
+```{r}
+#| label: setup
+#| include: false
+library(tidyverse)
+knitr::opts_chunk$set(out.width = "90%")
+```
+
+## Student Information
+
+```{r}
+#| label: student-information-1
+#| echo: false
+learnr2::student_info()
+```
+
+## Introduction
+
+This tutorial covers Chapter 10: Approximate Inference from [*Pattern Recognition and Machine Learning*](https://www.microsoft.com/en-us/research/people/cmbishop/prml-book/) by Christopher M. Bishop. You will approximate posterior distributions with products of independent factors, for a correlated Gaussian and for the mean and precision of a Gaussian, and compare each approximation with the exact answer. You will then fit a Bayesian logistic regression by bounding the logistic sigmoid with a Gaussian-shaped function, and set the result beside maximum likelihood, the Laplace approximation, and the exact posterior.
+
+### Exercise 1
+
+You should be doing this tutorial in a repo named `approximate-inference`. If you are not, create one and then connect to it.
+
+Create a new file, `analysis.qmd`, with the title `"Approximate Inference"` and your name as the author. In a bash Terminal, render it:
+
+```bash
+quarto render analysis.qmd
+```
+
+Open `analysis.html` with Live Server (right-click it in the Explorer → **Open with Live Server**) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to "Render" when we want you to take these steps.
+
+Create a `.gitignore` with `analysis_files` followed by a blank line. Commit and push. Use AI however you like.
+
+If `show_file()` fails, it is probably because you have not yet loaded `library(learnr2)` in the R Terminal.
+
+In the R Terminal, run `show_file(".gitignore")`. CP/CR.
+
+```{r}
+#| label: introduction-1
+#| echo: false
+learnr2::question(
+  "You should be doing this tutorial in a repo named approximate-inference. If you are not, create one and then connect to it. Create a new file, analysis.qmd, with the title \"Approximate Inference\" and your name as the author. In a bash Terminal, render it: quarto render analysis.qmd Open analysis.html with Live Server (right-click it in the Explorer → Open with Live Server) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to \"Render\" when we want you to take these steps. Create a .gitignore with analysis_files followed by a blank line. Commit and push. Use AI however you like. If show_file() fails, it is probably because you have not yet loaded library(learnr2) in the R Terminal. In the R Terminal, run show_file(\".gitignore\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_files
+```
+
+###
+
+For many useful models, the posterior distribution of the unknowns given the data cannot be computed: its integrals have no closed form, or its sums run over more configurations than any computer could visit. Sampling methods, the subject of Chapter 11, become exact only as the computing time grows without limit, while this chapter's methods replace the posterior with a simpler distribution, so they are never exact but often scale to much larger problems.
+
+### Exercise 2
+
+Add a chunk to `analysis.qmd` that loads the **[tidyverse](https://www.tidyverse.org/)**, with `#| message: false` so the startup messages stay out of the rendered page. Add `execute: echo: false` to the YAML header. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: introduction-2
+#| echo: false
+learnr2::question(
+  "Add a chunk to analysis.qmd that loads the tidyverse, with #| message: false so the startup messages stay out of the rendered page. Add execute: echo: false to the YAML header. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+library(tidyverse)
+```
+
+###
+
+Variational inference starts from a split of the log evidence into two parts, for any distribution $q$ over the unknowns $\mathbf{Z}$ (the book's (10.2)):
+
+$$\ln p(\mathbf{X}) = \mathcal{L}(q) + \mathrm{KL}(q \,\|\, p)$$
+
+The Kullback-Leibler divergence is never negative, so $\mathcal{L}(q)$ is a lower bound on $\ln p(\mathbf{X})$, and pushing the bound up over some family of distributions is the same as pulling $q$ toward the true posterior $p(\mathbf{Z}|\mathbf{X})$.
+
+## Factorized approximations
+
+The chapter's main tool limits $q$ to a product of independent factors, $q(\mathbf{Z}) = \prod_i q_i(\mathbf{Z}_i)$ (the book's (10.5)), and assumes nothing about the form of each factor. You will apply it first to a Gaussian with two correlated variables, and then to the mean and precision of a Gaussian, where the exact posterior is available to check against.
+
+### Exercise 1
+
+Add a chunk that sets `mu`, the mean of a two-dimensional Gaussian, to $(0, 0)$, and `Sigma`, its covariance matrix, so that both variables have variance 1 and their correlation is 0.9. Then compute `Lambda`, the precision matrix, which is the inverse of `Sigma`. Print `Lambda`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: factorized-approximations-1
+#| echo: false
+learnr2::question(
+  "Add a chunk that sets mu, the mean of a two-dimensional Gaussian, to (0, 0), and Sigma, its covariance matrix, so that both variables have variance 1 and their correlation is 0.9. Then compute Lambda, the precision matrix, which is the inverse of Sigma. Print Lambda. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: factorized-approximations-1-answer
+#| echo: true
+mu <- c(0, 0)
+Sigma <- matrix(c(1, 0.9, 0.9, 1), nrow = 2)
+Lambda <- solve(Sigma)
+
+Lambda
+```
+
+###
+
+A diagonal element of the precision matrix, here $\Lambda_{11} = 5.26$, is the precision of one variable when the other is held fixed, so the conditional variance of $z_1$ is $1/5.26 = 0.19$ although its marginal variance is 1. The gap between the two comes entirely from the correlation of 0.9.
+
+### Exercise 2
+
+The factorized approximation $q(\mathbf{z}) = q_1(z_1)\,q_2(z_2)$ that minimizes $\mathrm{KL}(q\|p)$ has Gaussian factors with precisions $\Lambda_{11}$ and $\Lambda_{22}$. Their means depend on each other: $m_1 = \mu_1 - \Lambda_{11}^{-1}\Lambda_{12}(m_2 - \mu_2)$ (the book's (10.13)), and $m_2$ follows the same formula with the indices swapped (the book's (10.15)).
+
+Replace the line that prints `Lambda` with a loop that starts both means at 1 and then, for 10 cycles, updates $m_1$ and then $m_2$, saving `cycles`, a table with one row per cycle. Print `cycles`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: factorized-approximations-2
+#| echo: false
+learnr2::question(
+  "The factorized approximation q(z) = q_1(z_1) q_2(z_2) that minimizes KL(q||p) has Gaussian factors with precisions Lambda_11 and Lambda_22. Their means depend on each other: m_1 = mu_1 - Lambda_11^(-1) Lambda_12 (m_2 - mu_2) (the book's (10.13)), and m_2 follows the same formula with the indices swapped (the book's (10.15)). Replace the line that prints Lambda with a loop that starts both means at 1 and then, for 10 cycles, updates m_1 and then m_2, saving cycles, a table with one row per cycle. Print cycles. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: factorized-approximations-2-answer
+#| echo: true
+mu <- c(0, 0)
+Sigma <- matrix(c(1, 0.9, 0.9, 1), nrow = 2)
+Lambda <- solve(Sigma)
+
+m <- c(1, 1)
+cycles <- tibble()
+for (cycle in 1:10) {
+  m[1] <- mu[1] - Lambda[1, 2] / Lambda[1, 1] * (m[2] - mu[2])
+  m[2] <- mu[2] - Lambda[2, 1] / Lambda[2, 2] * (m[1] - mu[1])
+  cycles <- bind_rows(cycles, tibble(cycle, m1 = m[1], m2 = m[2]))
+}
+
+cycles
+```
+
+###
+
+Each cycle multiplies the means by 0.81, the square of the correlation, so they head for the true mean of $(0, 0)$ but still stand at 0.135 and 0.122 after 10 cycles. Updating one factor while holding the others fixed is the general recipe of the book's (10.9), and strong dependence between the factors is what makes it crawl.
+
+### Exercise 3
+
+Minimizing the reverse divergence, $\mathrm{KL}(p\|q)$, over factorized distributions gives a different answer: each factor is just the marginal distribution of $p$ (the book's (10.17)).
+
+Replace the loop and its table with a table of the standard deviations of $z_1$ and $z_2$ under three distributions: $p$ itself, the $q$ that minimizes $\mathrm{KL}(q\|p)$, and the $q$ that minimizes $\mathrm{KL}(p\|q)$. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: factorized-approximations-3
+#| echo: false
+learnr2::question(
+  "Minimizing the reverse divergence, KL(p||q), over factorized distributions gives a different answer: each factor is just the marginal distribution of p (the book's (10.17)). Replace the loop and its table with a table of the standard deviations of z_1 and z_2 under three distributions: p itself, the q that minimizes KL(q||p), and the q that minimizes KL(p||q). Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: factorized-approximations-3-answer
+#| echo: true
+mu <- c(0, 0)
+Sigma <- matrix(c(1, 0.9, 0.9, 1), nrow = 2)
+Lambda <- solve(Sigma)
+
+tibble(
+  distribution = c("p", "q minimizing KL(q || p)", "q minimizing KL(p || q)"),
+  sd_z1 = c(sqrt(Sigma[1, 1]), 1 / sqrt(Lambda[1, 1]), sqrt(Sigma[1, 1])),
+  sd_z2 = c(sqrt(Sigma[2, 2]), 1 / sqrt(Lambda[2, 2]), sqrt(Sigma[2, 2]))
+)
+```
+
+###
+
+$\mathrm{KL}(q\|p)$ punishes $q$ for any mass it places where $p$ is nearly zero, so $q$ shrinks to fit inside $p$'s narrow ridge, with standard deviations of 0.436, less than half the true 1. $\mathrm{KL}(p\|q)$ gets each marginal right, but the product of the marginals spreads mass into corners such as $z_1 = 1, z_2 = -1$, where $p$ is about 22,000 times less dense than at its center.
+
+### Exercise 4
+
+Start a new chunk. Set the seed to 1, draw 10 values from a standard Gaussian, and save them as `x`. Print `x`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: factorized-approximations-4
+#| echo: false
+learnr2::question(
+  "Start a new chunk. Set the seed to 1, draw 10 values from a standard Gaussian, and save them as x. Print x. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: factorized-approximations-4-answer
+#| echo: true
+set.seed(1)
+x <- rnorm(10)
+
+x
+```
+
+###
+
+The book's Section 10.1.3, which follows MacKay, infers the mean $\mu$ and the precision $\tau$, one over the variance, of a Gaussian from a data set $\mathcal{D} = \{x_1, \dots, x_N\}$. These 10 values come from a Gaussian with $\mu = 0$ and $\tau = 1$, and they run from -0.836 to 1.595.
+
+### Exercise 5
+
+Replace the line that prints `x` with a table of the number of values, their mean, their maximum likelihood variance (which divides by $N$), and the maximum likelihood precision, which is one over that variance. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: factorized-approximations-5
+#| echo: false
+learnr2::question(
+  "Replace the line that prints x with a table of the number of values, their mean, their maximum likelihood variance (which divides by N), and the maximum likelihood precision, which is one over that variance. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: factorized-approximations-5-answer
+#| echo: true
+set.seed(1)
+x <- rnorm(10)
+
+tibble(N = length(x), mean = mean(x), var_ml = mean((x - mean(x))^2),
+       tau_ml = 1 / var_ml)
+```
+
+###
+
+With only 10 values, the maximum likelihood estimates, 0.132 for the mean and 1.82 for the precision, miss the truth of 0 and 1. A Bayesian analysis replaces the single pair of estimates with a joint distribution over $\mu$ and $\tau$.
+
+### Exercise 6
+
+Put conjugate priors on the two unknowns: $p(\mu|\tau) = \mathcal{N}(\mu|\mu_0, (\lambda_0\tau)^{-1})$ and $p(\tau) = \mathrm{Gam}(\tau|a_0, b_0)$, with $b_0$ a rate (the book's (10.22) and (10.23)). Use $\mu_0 = 0$, $\lambda_0 = 1$, $a_0 = 1$, and $b_0 = 1$.
+
+Keep the code that makes `x`. Replace the table with code that saves `N`, the number of values, and the four prior constants, and a function, `log_joint()`, that takes vectors of `mu` and `tau` and returns $\ln p(\mathcal{D}|\mu, \tau) + \ln p(\mu|\tau) + \ln p(\tau)$. Then make `exact`, a tibble with every combination of `mu` from -1.5 to 1.5 and `tau` from 0.01 to 5, both in steps of 0.01, and a column `p` that holds the exponential of `log_joint()`, scaled to sum to 1. Print the row of `exact` with the largest `p`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: factorized-approximations-6
+#| echo: false
+learnr2::question(
+  "Put conjugate priors on the two unknowns: p(mu | tau) = N(mu | mu_0, (lambda_0 tau)^(-1)) and p(tau) = Gam(tau | a_0, b_0), with b_0 a rate (the book's (10.22) and (10.23)). Use mu_0 = 0, lambda_0 = 1, a_0 = 1, and b_0 = 1. Keep the code that makes x. Replace the table with code that saves N, the number of values, and the four prior constants, and a function, log_joint(), that takes vectors of mu and tau and returns ln p(D | mu, tau) + ln p(mu | tau) + ln p(tau). Then make exact, a tibble with every combination of mu from -1.5 to 1.5 and tau from 0.01 to 5, both in steps of 0.01, and a column p that holds the exponential of log_joint(), scaled to sum to 1. Print the row of exact with the largest p. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: factorized-approximations-6-answer
+#| echo: true
+set.seed(1)
+x <- rnorm(10)
+N <- length(x)
+
+mu0 <- 0
+lambda0 <- 1
+a0 <- 1
+b0 <- 1
+
+log_joint <- function(mu, tau) {
+  map2_dbl(mu, tau, \(mu, tau) sum(dnorm(x, mu, 1 / sqrt(tau), log = TRUE))) +
+    dnorm(mu, mu0, 1 / sqrt(lambda0 * tau), log = TRUE) +
+    dgamma(tau, shape = a0, rate = b0, log = TRUE)
+}
+
+exact <- expand_grid(mu = seq(-1.5, 1.5, by = 0.01),
+                     tau = seq(0.01, 5, by = 0.01)) |>
+  mutate(p = exp(log_joint(mu, tau)), p = p / sum(p))
+
+exact |>
+  slice_max(p)
+```
+
+###
+
+The posterior peaks at $\mu = 0.12$ and $\tau = 1.47$, one of the 150,500 points in `exact`. A grid works because there are only two unknowns: with ten unknowns, the same spacing would need about $300^{10}$ points, which is why the chapter needs approximations at all.
+
+### Exercise 7
+
+Replace the line that prints the peak with a table of the exact posterior mean and standard deviation of `mu` and of `tau`, computed from `exact`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: factorized-approximations-7
+#| echo: false
+learnr2::question(
+  "Replace the line that prints the peak with a table of the exact posterior mean and standard deviation of mu and of tau, computed from exact. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: factorized-approximations-7-answer
+#| echo: true
+set.seed(1)
+x <- rnorm(10)
+N <- length(x)
+
+mu0 <- 0
+lambda0 <- 1
+a0 <- 1
+b0 <- 1
+
+log_joint <- function(mu, tau) {
+  map2_dbl(mu, tau, \(mu, tau) sum(dnorm(x, mu, 1 / sqrt(tau), log = TRUE))) +
+    dnorm(mu, mu0, 1 / sqrt(lambda0 * tau), log = TRUE) +
+    dgamma(tau, shape = a0, rate = b0, log = TRUE)
+}
+
+exact <- expand_grid(mu = seq(-1.5, 1.5, by = 0.01),
+                     tau = seq(0.01, 5, by = 0.01)) |>
+  mutate(p = exp(log_joint(mu, tau)), p = p / sum(p))
+
+exact |>
+  summarize(mean_mu = sum(p * mu), sd_mu = sqrt(sum(p * mu^2) - mean_mu^2),
+            mean_tau = sum(p * tau), sd_tau = sqrt(sum(p * tau^2) - mean_tau^2))
+```
+
+###
+
+The exact posterior puts $\mu$ at 0.120, with a standard deviation of 0.261, and $\tau$ at 1.60, with a standard deviation of 0.651. With conjugate priors this posterior also has a closed form, a Gaussian-gamma distribution, which does not split into a part for $\mu$ times a part for $\tau$.
+
+### Exercise 8
+
+The factorized approximation is $q(\mu, \tau) = q_\mu(\mu)\,q_\tau(\tau)$ (the book's (10.24)). Its first factor is Gaussian, $q_\mu(\mu) = \mathcal{N}(\mu|\mu_N, \lambda_N^{-1})$, with $\mu_N = (\lambda_0\mu_0 + N\bar{x})/(\lambda_0 + N)$ and $\lambda_N = (\lambda_0 + N)\,\mathbb{E}[\tau]$ (the book's (10.26) and (10.27)). Its second is a gamma, $q_\tau(\tau) = \mathrm{Gam}(\tau|a_N, b_N)$, with $a_N = a_0 + (N + 1)/2$ and $b_N = b_0 + \frac{1}{2}\mathbb{E}_\mu\left[\sum_n (x_n - \mu)^2 + \lambda_0(\mu - \mu_0)^2\right]$ (the book's (10.29), corrected, and (10.30)).
+
+Keep everything that makes `exact`. Replace the table with a function, `update_factors()`, that takes a value of $\mathbb{E}[\tau]$, updates $q_\mu$, uses $\mathbb{E}[\mu] = \mu_N$ and $\mathbb{E}[\mu^2] = \mu_N^2 + 1/\lambda_N$ to update $q_\tau$, and returns a one-row tibble of $\mu_N$, $\lambda_N$, $a_N$, $b_N$, and the new $\mathbb{E}[\tau] = a_N/b_N$. Call it with a starting guess of $\mathbb{E}[\tau] = 0.1$. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: factorized-approximations-8
+#| echo: false
+learnr2::question(
+  "The factorized approximation is q(mu, tau) = q_mu(mu) q_tau(tau) (the book's (10.24)). Its first factor is Gaussian, q_mu(mu) = N(mu | mu_N, lambda_N^(-1)), with mu_N = (lambda_0 mu_0 + N xbar) / (lambda_0 + N) and lambda_N = (lambda_0 + N) E[tau] (the book's (10.26) and (10.27)). Its second is a gamma, q_tau(tau) = Gam(tau | a_N, b_N), with a_N = a_0 + (N + 1)/2 and b_N = b_0 + 1/2 E_mu[sum over n of (x_n - mu)^2 + lambda_0 (mu - mu_0)^2] (the book's (10.29), corrected, and (10.30)). Keep everything that makes exact. Replace the table with a function, update_factors(), that takes a value of E[tau], updates q_mu, uses E[mu] = mu_N and E[mu^2] = mu_N^2 + 1/lambda_N to update q_tau, and returns a one-row tibble of mu_N, lambda_N, a_N, b_N, and the new E[tau] = a_N / b_N. Call it with a starting guess of E[tau] = 0.1. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: factorized-approximations-8-answer
+#| echo: true
+set.seed(1)
+x <- rnorm(10)
+N <- length(x)
+
+mu0 <- 0
+lambda0 <- 1
+a0 <- 1
+b0 <- 1
+
+log_joint <- function(mu, tau) {
+  map2_dbl(mu, tau, \(mu, tau) sum(dnorm(x, mu, 1 / sqrt(tau), log = TRUE))) +
+    dnorm(mu, mu0, 1 / sqrt(lambda0 * tau), log = TRUE) +
+    dgamma(tau, shape = a0, rate = b0, log = TRUE)
+}
+
+exact <- expand_grid(mu = seq(-1.5, 1.5, by = 0.01),
+                     tau = seq(0.01, 5, by = 0.01)) |>
+  mutate(p = exp(log_joint(mu, tau)), p = p / sum(p))
+
+update_factors <- function(E_tau) {
+  mu_N <- (lambda0 * mu0 + N * mean(x)) / (lambda0 + N)
+  lambda_N <- (lambda0 + N) * E_tau
+  E_mu2 <- mu_N^2 + 1 / lambda_N
+  a_N <- a0 + (N + 1) / 2
+  b_N <- b0 + (sum(x^2) - 2 * mu_N * sum(x) + N * E_mu2 +
+                 lambda0 * (E_mu2 - 2 * mu0 * mu_N + mu0^2)) / 2
+  tibble(mu_N, lambda_N, a_N, b_N, E_tau = a_N / b_N)
+}
+
+update_factors(0.1)
+```
+
+###
+
+The book's (10.29) reads $a_0 + N/2$, but the prior $p(\mu|\tau)$ is a Gaussian with precision $\lambda_0\tau$, whose normalizing constant adds $\frac{1}{2}\ln\tau$ to $\ln q_\tau(\tau)$, a term missing from its (10.28). One round lifts $\mathbb{E}[\tau]$ from the guess of 0.1 to 0.743, while $\mu_N = 0.120$ does not depend on $\mathbb{E}[\tau]$ at all.
+
+### Exercise 9
+
+Keep `update_factors()`. Replace the line that calls it with a loop that starts from $\mathbb{E}[\tau] = 0.1$ and runs 6 rounds, each feeding the new $\mathbb{E}[\tau]$ into the next, saving `rounds`, a table with one row per round. Print `rounds`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: factorized-approximations-9
+#| echo: false
+learnr2::question(
+  "Keep update_factors(). Replace the line that calls it with a loop that starts from E[tau] = 0.1 and runs 6 rounds, each feeding the new E[tau] into the next, saving rounds, a table with one row per round. Print rounds. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: factorized-approximations-9-answer
+#| echo: true
+set.seed(1)
+x <- rnorm(10)
+N <- length(x)
+
+mu0 <- 0
+lambda0 <- 1
+a0 <- 1
+b0 <- 1
+
+log_joint <- function(mu, tau) {
+  map2_dbl(mu, tau, \(mu, tau) sum(dnorm(x, mu, 1 / sqrt(tau), log = TRUE))) +
+    dnorm(mu, mu0, 1 / sqrt(lambda0 * tau), log = TRUE) +
+    dgamma(tau, shape = a0, rate = b0, log = TRUE)
+}
+
+exact <- expand_grid(mu = seq(-1.5, 1.5, by = 0.01),
+                     tau = seq(0.01, 5, by = 0.01)) |>
+  mutate(p = exp(log_joint(mu, tau)), p = p / sum(p))
+
+update_factors <- function(E_tau) {
+  mu_N <- (lambda0 * mu0 + N * mean(x)) / (lambda0 + N)
+  lambda_N <- (lambda0 + N) * E_tau
+  E_mu2 <- mu_N^2 + 1 / lambda_N
+  a_N <- a0 + (N + 1) / 2
+  b_N <- b0 + (sum(x^2) - 2 * mu_N * sum(x) + N * E_mu2 +
+                 lambda0 * (E_mu2 - 2 * mu0 * mu_N + mu0^2)) / 2
+  tibble(mu_N, lambda_N, a_N, b_N, E_tau = a_N / b_N)
+}
+
+E_tau <- 0.1
+rounds <- tibble()
+for (round in 1:6) {
+  q <- update_factors(E_tau)
+  E_tau <- q$E_tau
+  rounds <- bind_rows(rounds, mutate(q, round = round, .before = 1))
+}
+
+rounds
+```
+
+###
+
+By the fourth round, $\mathbb{E}[\tau]$ has settled at 1.60, and by the fifth, $\lambda_N$ has settled at 17.6. Each update raises the lower bound $\mathcal{L}(q)$ as far as it can go with the other factor held fixed, so the bound never falls, and the book notes that the cycle is sure to converge because the bound is convex in each factor.
+
+### Exercise 10
+
+Keep everything that makes `rounds`, but replace the line that prints it with a table that has one row for the exact posterior and one for the factorized approximation from the last round, and columns for the mean and standard deviation of `mu` and of `tau`. The factor $q_\tau$ is a gamma, with mean $a_N/b_N$ and standard deviation $\sqrt{a_N}/b_N$. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: factorized-approximations-10
+#| echo: false
+learnr2::question(
+  "Keep everything that makes rounds, but replace the line that prints it with a table that has one row for the exact posterior and one for the factorized approximation from the last round, and columns for the mean and standard deviation of mu and of tau. The factor q_tau is a gamma, with mean a_N / b_N and standard deviation sqrt(a_N) / b_N. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: factorized-approximations-10-answer
+#| echo: true
+set.seed(1)
+x <- rnorm(10)
+N <- length(x)
+
+mu0 <- 0
+lambda0 <- 1
+a0 <- 1
+b0 <- 1
+
+log_joint <- function(mu, tau) {
+  map2_dbl(mu, tau, \(mu, tau) sum(dnorm(x, mu, 1 / sqrt(tau), log = TRUE))) +
+    dnorm(mu, mu0, 1 / sqrt(lambda0 * tau), log = TRUE) +
+    dgamma(tau, shape = a0, rate = b0, log = TRUE)
+}
+
+exact <- expand_grid(mu = seq(-1.5, 1.5, by = 0.01),
+                     tau = seq(0.01, 5, by = 0.01)) |>
+  mutate(p = exp(log_joint(mu, tau)), p = p / sum(p))
+
+update_factors <- function(E_tau) {
+  mu_N <- (lambda0 * mu0 + N * mean(x)) / (lambda0 + N)
+  lambda_N <- (lambda0 + N) * E_tau
+  E_mu2 <- mu_N^2 + 1 / lambda_N
+  a_N <- a0 + (N + 1) / 2
+  b_N <- b0 + (sum(x^2) - 2 * mu_N * sum(x) + N * E_mu2 +
+                 lambda0 * (E_mu2 - 2 * mu0 * mu_N + mu0^2)) / 2
+  tibble(mu_N, lambda_N, a_N, b_N, E_tau = a_N / b_N)
+}
+
+E_tau <- 0.1
+rounds <- tibble()
+for (round in 1:6) {
+  q <- update_factors(E_tau)
+  E_tau <- q$E_tau
+  rounds <- bind_rows(rounds, mutate(q, round = round, .before = 1))
+}
+
+final <- slice_tail(rounds, n = 1)
+
+bind_rows(
+  exact |>
+    summarize(mean_mu = sum(p * mu), sd_mu = sqrt(sum(p * mu^2) - mean_mu^2),
+              mean_tau = sum(p * tau), sd_tau = sqrt(sum(p * tau^2) - mean_tau^2)) |>
+    mutate(distribution = "Exact", .before = 1),
+  final |>
+    transmute(distribution = "Factorized", mean_mu = mu_N, sd_mu = 1 / sqrt(lambda_N),
+              mean_tau = a_N / b_N, sd_tau = sqrt(a_N) / b_N)
+)
+```
+
+###
+
+The factorized approximation matches both exact means, 0.120 and 1.60, but its standard deviations, 0.238 for $\mu$ and 0.628 for $\tau$, are smaller than the exact 0.261 and 0.651. With the book's printed $a_N = a_0 + N/2$, the same cycle would settle at $\mathbb{E}[\tau] = 1.47$ rather than the exact 1.60.
+
+### Exercise 11
+
+Keep everything that makes `final`. Replace the table with code that makes `densities`, a long tibble with columns `mu`, `tau`, `distribution` (`"Exact"` or `"Factorized"`), and `p`, where the factorized rows hold $q_\mu(\mu)\,q_\tau(\tau)$ from `final` on the same grid, scaled to sum to 1. Below that, make a table of the standard deviation of `mu`, under each distribution, along the three rows of the grid where `tau` is 0.5, 1.5, and 2.5. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: factorized-approximations-11
+#| echo: false
+learnr2::question(
+  "Keep everything that makes final. Replace the table with code that makes densities, a long tibble with columns mu, tau, distribution (\"Exact\" or \"Factorized\"), and p, where the factorized rows hold q_mu(mu) q_tau(tau) from final on the same grid, scaled to sum to 1. Below that, make a table of the standard deviation of mu, under each distribution, along the three rows of the grid where tau is 0.5, 1.5, and 2.5. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: factorized-approximations-11-answer
+#| echo: true
+set.seed(1)
+x <- rnorm(10)
+N <- length(x)
+
+mu0 <- 0
+lambda0 <- 1
+a0 <- 1
+b0 <- 1
+
+log_joint <- function(mu, tau) {
+  map2_dbl(mu, tau, \(mu, tau) sum(dnorm(x, mu, 1 / sqrt(tau), log = TRUE))) +
+    dnorm(mu, mu0, 1 / sqrt(lambda0 * tau), log = TRUE) +
+    dgamma(tau, shape = a0, rate = b0, log = TRUE)
+}
+
+exact <- expand_grid(mu = seq(-1.5, 1.5, by = 0.01),
+                     tau = seq(0.01, 5, by = 0.01)) |>
+  mutate(p = exp(log_joint(mu, tau)), p = p / sum(p))
+
+update_factors <- function(E_tau) {
+  mu_N <- (lambda0 * mu0 + N * mean(x)) / (lambda0 + N)
+  lambda_N <- (lambda0 + N) * E_tau
+  E_mu2 <- mu_N^2 + 1 / lambda_N
+  a_N <- a0 + (N + 1) / 2
+  b_N <- b0 + (sum(x^2) - 2 * mu_N * sum(x) + N * E_mu2 +
+                 lambda0 * (E_mu2 - 2 * mu0 * mu_N + mu0^2)) / 2
+  tibble(mu_N, lambda_N, a_N, b_N, E_tau = a_N / b_N)
+}
+
+E_tau <- 0.1
+rounds <- tibble()
+for (round in 1:6) {
+  q <- update_factors(E_tau)
+  E_tau <- q$E_tau
+  rounds <- bind_rows(rounds, mutate(q, round = round, .before = 1))
+}
+
+final <- slice_tail(rounds, n = 1)
+
+densities <- exact |>
+  mutate(Factorized = dnorm(mu, final$mu_N, 1 / sqrt(final$lambda_N)) *
+           dgamma(tau, shape = final$a_N, rate = final$b_N),
+         Factorized = Factorized / sum(Factorized)) |>
+  rename(Exact = p) |>
+  pivot_longer(c(Exact, Factorized), names_to = "distribution", values_to = "p")
+
+densities |>
+  filter(round(tau, 2) %in% c(0.5, 1.5, 2.5)) |>
+  summarize(sd_mu = sqrt(sum(p * mu^2) / sum(p) - (sum(p * mu) / sum(p))^2),
+            .by = c(tau, distribution))
+```
+
+###
+
+Under the exact posterior, $\mu$ has precision $(\lambda_0 + N)\tau$ once $\tau$ is known, so its standard deviation falls from 0.425 at $\tau = 0.5$ to 0.191 at $\tau = 2.5$. A product $q_\mu(\mu)\,q_\tau(\tau)$ makes $\mu$ and $\tau$ independent, so its spread in $\mu$ is 0.238 whatever the value of $\tau$.
+
+### Exercise 12
+
+Below the code that makes `densities`, replace the table with a contour plot of `p` over `mu` and `tau`, with one color for each distribution. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: factorized-approximations-12
+#| echo: false
+learnr2::question(
+  "Below the code that makes densities, replace the table with a contour plot of p over mu and tau, with one color for each distribution. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: factorized-approximations-12-answer
+#| echo: true
+#| fig-alt: "Contour plot of two densities over mu, from about -0.5 to 0.75 on the x-axis, and tau, from about 0.5 to 3.2 on the y-axis, with one color for the exact posterior and one for the factorized approximation. The exact contours are rounded triangles, wide at small tau and narrow at large tau, while the factorized contours are ovals centered at the same mu."
+set.seed(1)
+x <- rnorm(10)
+N <- length(x)
+
+mu0 <- 0
+lambda0 <- 1
+a0 <- 1
+b0 <- 1
+
+log_joint <- function(mu, tau) {
+  map2_dbl(mu, tau, \(mu, tau) sum(dnorm(x, mu, 1 / sqrt(tau), log = TRUE))) +
+    dnorm(mu, mu0, 1 / sqrt(lambda0 * tau), log = TRUE) +
+    dgamma(tau, shape = a0, rate = b0, log = TRUE)
+}
+
+exact <- expand_grid(mu = seq(-1.5, 1.5, by = 0.01),
+                     tau = seq(0.01, 5, by = 0.01)) |>
+  mutate(p = exp(log_joint(mu, tau)), p = p / sum(p))
+
+update_factors <- function(E_tau) {
+  mu_N <- (lambda0 * mu0 + N * mean(x)) / (lambda0 + N)
+  lambda_N <- (lambda0 + N) * E_tau
+  E_mu2 <- mu_N^2 + 1 / lambda_N
+  a_N <- a0 + (N + 1) / 2
+  b_N <- b0 + (sum(x^2) - 2 * mu_N * sum(x) + N * E_mu2 +
+                 lambda0 * (E_mu2 - 2 * mu0 * mu_N + mu0^2)) / 2
+  tibble(mu_N, lambda_N, a_N, b_N, E_tau = a_N / b_N)
+}
+
+E_tau <- 0.1
+rounds <- tibble()
+for (round in 1:6) {
+  q <- update_factors(E_tau)
+  E_tau <- q$E_tau
+  rounds <- bind_rows(rounds, mutate(q, round = round, .before = 1))
+}
+
+final <- slice_tail(rounds, n = 1)
+
+densities <- exact |>
+  mutate(Factorized = dnorm(mu, final$mu_N, 1 / sqrt(final$lambda_N)) *
+           dgamma(tau, shape = final$a_N, rate = final$b_N),
+         Factorized = Factorized / sum(Factorized)) |>
+  rename(Exact = p) |>
+  pivot_longer(c(Exact, Factorized), names_to = "distribution", values_to = "p")
+
+densities |>
+  ggplot(aes(x = mu, y = tau, z = p, color = distribution)) +
+  geom_contour()
+```
+
+###
+
+The exact contours are rounded triangles, broad at the bottom, where a small $\tau$ means a wide spread of $\mu$, and pointed at the top. The factorized contours are ovals whose axes line up with the plot's axes, the only shape a product of independent factors can take.
+
+### Exercise 13
+
+Improve the plot. Use fewer contour levels, put the legend below the plot, and give it a minimal theme. Add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: factorized-approximations-13
+#| echo: false
+learnr2::question(
+  "Improve the plot. Use fewer contour levels, put the legend below the plot, and give it a minimal theme. Add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: factorized-approximations-13-answer
+#| echo: true
+#| fig-alt: "Contour plot of the exact posterior and the factorized approximation over the mean mu and the precision tau of a Gaussian, at the same contour levels. Both are centered at the same place, but the factorized contours cannot tilt, so they are too narrow in mu at small tau and too wide at large tau."
+set.seed(1)
+x <- rnorm(10)
+N <- length(x)
+
+mu0 <- 0
+lambda0 <- 1
+a0 <- 1
+b0 <- 1
+
+log_joint <- function(mu, tau) {
+  map2_dbl(mu, tau, \(mu, tau) sum(dnorm(x, mu, 1 / sqrt(tau), log = TRUE))) +
+    dnorm(mu, mu0, 1 / sqrt(lambda0 * tau), log = TRUE) +
+    dgamma(tau, shape = a0, rate = b0, log = TRUE)
+}
+
+exact <- expand_grid(mu = seq(-1.5, 1.5, by = 0.01),
+                     tau = seq(0.01, 5, by = 0.01)) |>
+  mutate(p = exp(log_joint(mu, tau)), p = p / sum(p))
+
+update_factors <- function(E_tau) {
+  mu_N <- (lambda0 * mu0 + N * mean(x)) / (lambda0 + N)
+  lambda_N <- (lambda0 + N) * E_tau
+  E_mu2 <- mu_N^2 + 1 / lambda_N
+  a_N <- a0 + (N + 1) / 2
+  b_N <- b0 + (sum(x^2) - 2 * mu_N * sum(x) + N * E_mu2 +
+                 lambda0 * (E_mu2 - 2 * mu0 * mu_N + mu0^2)) / 2
+  tibble(mu_N, lambda_N, a_N, b_N, E_tau = a_N / b_N)
+}
+
+E_tau <- 0.1
+rounds <- tibble()
+for (round in 1:6) {
+  q <- update_factors(E_tau)
+  E_tau <- q$E_tau
+  rounds <- bind_rows(rounds, mutate(q, round = round, .before = 1))
+}
+
+final <- slice_tail(rounds, n = 1)
+
+densities <- exact |>
+  mutate(Factorized = dnorm(mu, final$mu_N, 1 / sqrt(final$lambda_N)) *
+           dgamma(tau, shape = final$a_N, rate = final$b_N),
+         Factorized = Factorized / sum(Factorized)) |>
+  rename(Exact = p) |>
+  pivot_longer(c(Exact, Factorized), names_to = "distribution", values_to = "p")
+
+densities |>
+  ggplot(aes(x = mu, y = tau, z = p, color = distribution)) +
+  geom_contour(bins = 6) +
+  theme_minimal() +
+  theme(legend.position = "bottom") +
+  labs(
+    title = "Exact and Factorized Posteriors for a Gaussian's Mean and Precision",
+    subtitle = "The factorized approximation is centered correctly but cannot tilt: it is\ntoo narrow in mu where tau is small and too wide where tau is large",
+    x = "Mean mu",
+    y = "Precision tau",
+    color = NULL,
+    caption = "Source: 10 simulated draws from a standard Gaussian, seed 1"
+  )
+```
+
+###
+
+Both distributions are drawn at the same contour levels, and each factorized contour is squeezed at the bottom and puffed out at the top compared with its exact partner. Overall the factorized approximation is a little too compact, the usual result of minimizing $\mathrm{KL}(q\|p)$ with a factorized $q$, and the book's Figure 10.4 shows the same pattern for its own data.
+
+### Exercise 14
+
+Commit `analysis.qmd` with the message below, and push.
+
+```default
+Compare factorized and exact posteriors
+```
+
+In the bash Terminal, run `git log --oneline -3`. CP/CR.
+
+```{r}
+#| label: factorized-approximations-14
+#| echo: false
+learnr2::question(
+  "Commit analysis.qmd with the message below, and push. Compare factorized and exact posteriors In the bash Terminal, run git log --oneline -3. CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+8d41f2a (HEAD -> main, origin/main) Compare factorized and exact posteriors
+c27e9b0 Create analysis.qmd
+4a1d3f6 Initial commit
+```
+
+###
+
+The same recipe handles Bayesian linear regression with a gamma prior on the weight precision $\alpha$ (the book's Section 10.3): $q(\mathbf{w})$ comes out Gaussian and $q(\alpha)$ gamma, and with a very broad prior on $\alpha$ the answer matches the evidence framework of Chapter 3. Applied to polynomials fitted to 10 points from a cubic, its lower bound is highest at $M = 3$, so the bound picks the model's order without a test set.
+
+## Variational logistic regression
+
+The book's Section 10.5 changes approach: instead of approximating the whole posterior, a *local* variational method bounds one awkward function at a time. The logistic sigmoid has a lower bound shaped like a Gaussian, and Section 10.6 uses it to give logistic regression a Gaussian posterior and a lower bound on its evidence.
+
+### Exercise 1
+
+Start a new chunk. Write a function, `lambda_xi()`, that returns $\lambda(\xi) = \frac{1}{2\xi}\left(\sigma(\xi) - \frac{1}{2}\right)$ (the book's (10.150)), where $\sigma$ is the logistic sigmoid. Write a second function, `sigmoid_bound()`, that returns $\sigma(\xi)\exp\{(x - \xi)/2 - \lambda(\xi)(x^2 - \xi^2)\}$ (the book's (10.144)). Then make a table of $\sigma(x)$ and the bound with $\xi = 2.5$, for $x$ = -6, -4, -2.5, -1, 0, 1, 2.5, 4, and 6. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: variational-logistic-regression-1
+#| echo: false
+learnr2::question(
+  "Start a new chunk. Write a function, lambda_xi(), that returns lambda(xi) = (sigma(xi) - 1/2) / (2 xi) (the book's (10.150)), where sigma is the logistic sigmoid. Write a second function, sigmoid_bound(), that returns sigma(xi) exp{(x - xi)/2 - lambda(xi) (x^2 - xi^2)} (the book's (10.144)). Then make a table of sigma(x) and the bound with xi = 2.5, for x = -6, -4, -2.5, -1, 0, 1, 2.5, 4, and 6. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: variational-logistic-regression-1-answer
+#| echo: true
+lambda_xi <- function(xi) (plogis(xi) - 1 / 2) / (2 * xi)
+
+sigmoid_bound <- function(x, xi) {
+  plogis(xi) * exp((x - xi) / 2 - lambda_xi(xi) * (x^2 - xi^2))
+}
+
+tibble(x = c(-6, -4, -2.5, -1, 0, 1, 2.5, 4, 6)) |>
+  mutate(sigmoid = plogis(x), bound = sigmoid_bound(x, xi = 2.5))
+```
+
+###
+
+The bound never rises above the sigmoid, and it touches it at $x = \pm 2.5$, where both equal 0.0759 and 0.924. Elsewhere it sags below, to 0.450 against 0.5 at $x = 0$, and to 0.426 against 0.998 at $x = 6$.
+
+### Exercise 2
+
+Replace the table with a plot of $\sigma(x)$ and the bound with $\xi = 2.5$, for $x$ from -6 to 6, one colored line each. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: variational-logistic-regression-2
+#| echo: false
+learnr2::question(
+  "Replace the table with a plot of sigma(x) and the bound with xi = 2.5, for x from -6 to 6, one colored line each. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: variational-logistic-regression-2-answer
+#| echo: true
+#| fig-alt: "Line chart of the logistic sigmoid and its lower bound with xi = 2.5, for x from -6 to 6. The bound runs just under the sigmoid for x below 2.5, but beyond 3 it turns down and falls to about 0.43 at x = 6 while the sigmoid levels off at 1."
+lambda_xi <- function(xi) (plogis(xi) - 1 / 2) / (2 * xi)
+
+sigmoid_bound <- function(x, xi) {
+  plogis(xi) * exp((x - xi) / 2 - lambda_xi(xi) * (x^2 - xi^2))
+}
+
+tibble(x = seq(-6, 6, by = 0.1)) |>
+  mutate(sigmoid = plogis(x), bound = sigmoid_bound(x, xi = 2.5)) |>
+  pivot_longer(-x, names_to = "curve") |>
+  ggplot(aes(x = x, y = value, color = curve)) +
+  geom_line()
+```
+
+###
+
+The bound is the exponential of a quadratic in $x$, the shape of a Gaussian, which is why it turns down near $x = 3$ while the sigmoid levels off at 1. That shape is the point: multiply a Gaussian prior on the weights by one such bound per data point, and the product is still Gaussian in the weights.
+
+### Exercise 3
+
+Keep `lambda_xi()`, and replace the rest of the chunk with code that sets the seed to 1 and makes `train`, a tibble of 30 points with two columns: `x`, drawn uniformly between -3 and 3, and `t`, which is 1 with probability $\sigma(-1 + 2x)$ and 0 otherwise. Print `train`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: variational-logistic-regression-3
+#| echo: false
+learnr2::question(
+  "Keep lambda_xi(), and replace the rest of the chunk with code that sets the seed to 1 and makes train, a tibble of 30 points with two columns: x, drawn uniformly between -3 and 3, and t, which is 1 with probability sigma(-1 + 2x) and 0 otherwise. Print train. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: variational-logistic-regression-3-answer
+#| echo: true
+lambda_xi <- function(xi) (plogis(xi) - 1 / 2) / (2 * xi)
+
+set.seed(1)
+train <- tibble(x = runif(30, -3, 3),
+                t = rbinom(30, 1, plogis(-1 + 2 * x)))
+
+train
+```
+
+###
+
+The true weights are $w_0 = -1$ and $w_1 = 2$, so $t = 1$ becomes more likely as $x$ grows, passing even odds at $x = 0.5$. Each point contributes a factor $\sigma(a)^{t}\{1 - \sigma(a)\}^{1-t}$, with $a = w_0 + w_1 x$, and a product of such factors times a Gaussian prior has no closed-form normalizing constant.
+
+### Exercise 4
+
+Below the code that makes `train`, replace the line that prints it with the coefficients of a logistic regression of `t` on `x`, fitted by maximum likelihood with `glm()`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: variational-logistic-regression-4
+#| echo: false
+learnr2::question(
+  "Below the code that makes train, replace the line that prints it with the coefficients of a logistic regression of t on x, fitted by maximum likelihood with glm(). Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: variational-logistic-regression-4-answer
+#| echo: true
+lambda_xi <- function(xi) (plogis(xi) - 1 / 2) / (2 * xi)
+
+set.seed(1)
+train <- tibble(x = runif(30, -3, 3),
+                t = rbinom(30, 1, plogis(-1 + 2 * x)))
+
+glm(t ~ x, family = binomial, data = train) |>
+  coef()
+```
+
+###
+
+Maximum likelihood puts the intercept at -1.60 and the slope at 2.44, both farther from zero than the truth, as is common with small samples. The Bayesian treatment adds a prior on the weights, and here we use $p(\mathbf{w}) = \mathcal{N}(\mathbf{w}|\mathbf{0}, \mathbf{I})$, a standard Gaussian on each weight.
+
+### Exercise 5
+
+With the bound standing in for each sigmoid, the posterior becomes Gaussian, $q(\mathbf{w}) = \mathcal{N}(\mathbf{w}|\mathbf{m}_N, \mathbf{S}_N)$, with $\mathbf{S}_N^{-1} = \mathbf{S}_0^{-1} + 2\sum_n \lambda(\xi_n)\boldsymbol{\phi}_n\boldsymbol{\phi}_n^{\mathrm{T}}$ and $\mathbf{m}_N = \mathbf{S}_N\left(\mathbf{S}_0^{-1}\mathbf{m}_0 + \sum_n (t_n - 1/2)\boldsymbol{\phi}_n\right)$ (the book's (10.157) and (10.158)). Here $\boldsymbol{\phi}_n = (1, x_n)$, and each point has its own $\xi_n$.
+
+Replace the coefficients with code that builds `Phi`, a matrix with a column of ones and a column of `x`, sets every $\xi_n$ to 1, and computes `S_N` and `m_N` for the prior $\mathbf{m}_0 = \mathbf{0}$ and $\mathbf{S}_0 = \mathbf{I}$. Print `m_N`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: variational-logistic-regression-5
+#| echo: false
+learnr2::question(
+  "With the bound standing in for each sigmoid, the posterior becomes Gaussian, q(w) = N(w | m_N, S_N), with S_N^(-1) = S_0^(-1) + 2 sum over n of lambda(xi_n) phi_n phi_n^T and m_N = S_N (S_0^(-1) m_0 + sum over n of (t_n - 1/2) phi_n) (the book's (10.157) and (10.158)). Here phi_n = (1, x_n), and each point has its own xi_n. Replace the coefficients with code that builds Phi, a matrix with a column of ones and a column of x, sets every xi_n to 1, and computes S_N and m_N for the prior m_0 = 0 and S_0 = I. Print m_N. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: variational-logistic-regression-5-answer
+#| echo: true
+lambda_xi <- function(xi) (plogis(xi) - 1 / 2) / (2 * xi)
+
+set.seed(1)
+train <- tibble(x = runif(30, -3, 3),
+                t = rbinom(30, 1, plogis(-1 + 2 * x)))
+
+Phi <- cbind(1, train$x)
+xi <- rep(1, nrow(train))
+
+S_N <- solve(diag(2) + 2 * t(Phi) %*% (lambda_xi(xi) * Phi))
+m_N <- S_N %*% colSums((train$t - 1 / 2) * Phi)
+
+m_N
+```
+
+###
+
+With every $\xi_n = 1$, each bound fits its sigmoid well only near $a = \pm 1$, and the slope comes out at 0.954, well under half of maximum likelihood's 2.44. The $\xi_n$ are free, every choice of them gives a different Gaussian, and the best choice is the one that makes the lower bound on the evidence largest.
+
+### Exercise 6
+
+The best $\xi_n$ satisfy $\xi_n^2 = \boldsymbol{\phi}_n^{\mathrm{T}}(\mathbf{S}_N + \mathbf{m}_N\mathbf{m}_N^{\mathrm{T}})\boldsymbol{\phi}_n$ (the book's (10.163)), which depends on $q(\mathbf{w})$, so the two are updated in turn, as in the EM algorithm.
+
+Keep the code that makes `Phi`. Replace the rest with a function, `update_q()`, that takes the $\xi_n$ and returns `m_N` and `S_N`, and a loop that starts every $\xi_n$ at 1 and then, for 15 iterations, updates $q(\mathbf{w})$ and then the $\xi_n$, saving `iterations`, a table of the iteration and the two elements of $\mathbf{m}_N$. Print `iterations`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: variational-logistic-regression-6
+#| echo: false
+learnr2::question(
+  "The best xi_n satisfy xi_n^2 = phi_n^T (S_N + m_N m_N^T) phi_n (the book's (10.163)), which depends on q(w), so the two are updated in turn, as in the EM algorithm. Keep the code that makes Phi. Replace the rest with a function, update_q(), that takes the xi_n and returns m_N and S_N, and a loop that starts every xi_n at 1 and then, for 15 iterations, updates q(w) and then the xi_n, saving iterations, a table of the iteration and the two elements of m_N. Print iterations. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: variational-logistic-regression-6-answer
+#| echo: true
+lambda_xi <- function(xi) (plogis(xi) - 1 / 2) / (2 * xi)
+
+set.seed(1)
+train <- tibble(x = runif(30, -3, 3),
+                t = rbinom(30, 1, plogis(-1 + 2 * x)))
+
+Phi <- cbind(1, train$x)
+
+update_q <- function(xi) {
+  S_N <- solve(diag(2) + 2 * t(Phi) %*% (lambda_xi(xi) * Phi))
+  m_N <- S_N %*% colSums((train$t - 1 / 2) * Phi)
+  list(m_N = m_N[, 1], S_N = S_N)
+}
+
+xi <- rep(1, nrow(train))
+iterations <- tibble()
+for (i in 1:15) {
+  q <- update_q(xi)
+  iterations <- bind_rows(iterations,
+                          tibble(iteration = i, w0 = q$m_N[1], w1 = q$m_N[2]))
+  xi <- sqrt(rowSums((Phi %*% (q$S_N + q$m_N %*% t(q$m_N))) * Phi))
+}
+
+iterations
+```
+
+###
+
+The slope climbs from 0.954 to 1.60, and the intercept falls from -0.426 to -0.762, with changes that shrink at every step. Each new $\xi_n$ is the root mean square of $a_n = \mathbf{w}^{\mathrm{T}}\boldsymbol{\phi}_n$ under the current $q(\mathbf{w})$, so each bound touches its sigmoid where that point's $a_n$ is likely to fall.
+
+### Exercise 7
+
+With $\mathbf{m}_0 = \mathbf{0}$ and $\mathbf{S}_0 = \mathbf{I}$, the lower bound on the log evidence is $\mathcal{L}(\boldsymbol{\xi}) = \frac{1}{2}\ln|\mathbf{S}_N| + \frac{1}{2}\mathbf{m}_N^{\mathrm{T}}\mathbf{S}_N^{-1}\mathbf{m}_N + \sum_n\left\{\ln\sigma(\xi_n) - \xi_n/2 + \lambda(\xi_n)\xi_n^2\right\}$. This is the book's (10.164), which prints the sign of the $\mathbf{m}_N$ term, and of the $\mathbf{m}_0$ term that vanishes here, the wrong way round.
+
+Keep `update_q()`. Add a function, `lower_bound()`, that takes $q(\mathbf{w})$ and the $\xi_n$ used to make it and returns $\mathcal{L}(\boldsymbol{\xi})$. Save the bound in `iterations` at each iteration, and print `iterations` with one more column, the gain in the bound over the previous iteration. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: variational-logistic-regression-7
+#| echo: false
+learnr2::question(
+  "With m_0 = 0 and S_0 = I, the lower bound on the log evidence is L(xi) = 1/2 ln|S_N| + 1/2 m_N^T S_N^(-1) m_N + sum over n of {ln sigma(xi_n) - xi_n/2 + lambda(xi_n) xi_n^2}. This is the book's (10.164), which prints the sign of the m_N term, and of the m_0 term that vanishes here, the wrong way round. Keep update_q(). Add a function, lower_bound(), that takes q(w) and the xi_n used to make it and returns L(xi). Save the bound in iterations at each iteration, and print iterations with one more column, the gain in the bound over the previous iteration. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: variational-logistic-regression-7-answer
+#| echo: true
+lambda_xi <- function(xi) (plogis(xi) - 1 / 2) / (2 * xi)
+
+set.seed(1)
+train <- tibble(x = runif(30, -3, 3),
+                t = rbinom(30, 1, plogis(-1 + 2 * x)))
+
+Phi <- cbind(1, train$x)
+
+update_q <- function(xi) {
+  S_N <- solve(diag(2) + 2 * t(Phi) %*% (lambda_xi(xi) * Phi))
+  m_N <- S_N %*% colSums((train$t - 1 / 2) * Phi)
+  list(m_N = m_N[, 1], S_N = S_N)
+}
+
+lower_bound <- function(q, xi) {
+  log(det(q$S_N)) / 2 + sum(q$m_N * solve(q$S_N, q$m_N)) / 2 +
+    sum(log(plogis(xi)) - xi / 2 + lambda_xi(xi) * xi^2)
+}
+
+xi <- rep(1, nrow(train))
+iterations <- tibble()
+for (i in 1:15) {
+  q <- update_q(xi)
+  iterations <- bind_rows(iterations,
+                          tibble(iteration = i, w0 = q$m_N[1], w1 = q$m_N[2],
+                                 bound = lower_bound(q, xi)))
+  xi <- sqrt(rowSums((Phi %*% (q$S_N + q$m_N %*% t(q$m_N))) * Phi))
+}
+
+iterations |>
+  mutate(gain = bound - lag(bound))
+```
+
+###
+
+The bound rises at every iteration, from -12.9 to -10.4, and each gain is less than half the one before, down to 0.0000114 at iteration 15. The book advises watching the bound in just this way, because an update that ever lowers it exposes a mistake in the formulas or in the code.
+
+### Exercise 8
+
+The Laplace approximation of the book's Section 4.4 is the obvious rival: a Gaussian centered at the peak of the posterior, with covariance equal to the inverse of the Hessian of the negative log posterior there.
+
+Keep everything that makes `iterations`, but don't print it. Add a function, `log_post()`, that takes $\mathbf{w}$ and returns $\ln p(\mathbf{t}|\mathbf{w}) + \ln p(\mathbf{w})$. Use `optim()` to find the peak of `log_post()` and the Hessian there, saved as `laplace`, and print a table of the peak and the two standard deviations. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: variational-logistic-regression-8
+#| echo: false
+learnr2::question(
+  "The Laplace approximation of the book's Section 4.4 is the obvious rival: a Gaussian centered at the peak of the posterior, with covariance equal to the inverse of the Hessian of the negative log posterior there. Keep everything that makes iterations, but don't print it. Add a function, log_post(), that takes w and returns ln p(t | w) + ln p(w). Use optim() to find the peak of log_post() and the Hessian there, saved as laplace, and print a table of the peak and the two standard deviations. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: variational-logistic-regression-8-answer
+#| echo: true
+lambda_xi <- function(xi) (plogis(xi) - 1 / 2) / (2 * xi)
+
+set.seed(1)
+train <- tibble(x = runif(30, -3, 3),
+                t = rbinom(30, 1, plogis(-1 + 2 * x)))
+
+Phi <- cbind(1, train$x)
+
+update_q <- function(xi) {
+  S_N <- solve(diag(2) + 2 * t(Phi) %*% (lambda_xi(xi) * Phi))
+  m_N <- S_N %*% colSums((train$t - 1 / 2) * Phi)
+  list(m_N = m_N[, 1], S_N = S_N)
+}
+
+lower_bound <- function(q, xi) {
+  log(det(q$S_N)) / 2 + sum(q$m_N * solve(q$S_N, q$m_N)) / 2 +
+    sum(log(plogis(xi)) - xi / 2 + lambda_xi(xi) * xi^2)
+}
+
+xi <- rep(1, nrow(train))
+iterations <- tibble()
+for (i in 1:15) {
+  q <- update_q(xi)
+  iterations <- bind_rows(iterations,
+                          tibble(iteration = i, w0 = q$m_N[1], w1 = q$m_N[2],
+                                 bound = lower_bound(q, xi)))
+  xi <- sqrt(rowSums((Phi %*% (q$S_N + q$m_N %*% t(q$m_N))) * Phi))
+}
+
+log_post <- function(w) {
+  sum(dbinom(train$t, 1, plogis(Phi %*% w), log = TRUE)) +
+    sum(dnorm(w, log = TRUE))
+}
+
+laplace <- optim(c(0, 0), \(w) -log_post(w), method = "BFGS", hessian = TRUE)
+
+tibble(w0 = laplace$par[1], w1 = laplace$par[2],
+       sd_w0 = sqrt(solve(laplace$hessian)[1, 1]),
+       sd_w1 = sqrt(solve(laplace$hessian)[2, 2]))
+```
+
+###
+
+The Laplace approximation puts the slope at 1.53, with a standard deviation of 0.445, using only the height and curvature of the posterior at its peak. The book argues that the variational Gaussian should be more accurate, because it comes from maximizing a bound that depends on the whole posterior rather than on one point.
+
+### Exercise 9
+
+With only two weights, the exact posterior can be found by brute force on a grid.
+
+Keep everything that makes `laplace`. Replace the table with code that makes `grid`, a tibble with every combination of `w0` from -4 to 2.5 and `w1` from -1 to 4.5, both in steps of 0.02, and a column `p` holding the exponential of `log_post()`. Print a table of the exact log evidence, $\ln p(\mathbf{t}) = \ln \int p(\mathbf{t}|\mathbf{w})\,p(\mathbf{w})\,d\mathbf{w}$, which is the log of the sum of `p` times the area of one grid cell, $0.02^2$, beside the final value of the variational bound. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: variational-logistic-regression-9
+#| echo: false
+learnr2::question(
+  "With only two weights, the exact posterior can be found by brute force on a grid. Keep everything that makes laplace. Replace the table with code that makes grid, a tibble with every combination of w0 from -4 to 2.5 and w1 from -1 to 4.5, both in steps of 0.02, and a column p holding the exponential of log_post(). Print a table of the exact log evidence, ln p(t) = ln of the integral of p(t | w) p(w) dw, which is the log of the sum of p times the area of one grid cell, 0.02^2, beside the final value of the variational bound. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: variational-logistic-regression-9-answer
+#| echo: true
+lambda_xi <- function(xi) (plogis(xi) - 1 / 2) / (2 * xi)
+
+set.seed(1)
+train <- tibble(x = runif(30, -3, 3),
+                t = rbinom(30, 1, plogis(-1 + 2 * x)))
+
+Phi <- cbind(1, train$x)
+
+update_q <- function(xi) {
+  S_N <- solve(diag(2) + 2 * t(Phi) %*% (lambda_xi(xi) * Phi))
+  m_N <- S_N %*% colSums((train$t - 1 / 2) * Phi)
+  list(m_N = m_N[, 1], S_N = S_N)
+}
+
+lower_bound <- function(q, xi) {
+  log(det(q$S_N)) / 2 + sum(q$m_N * solve(q$S_N, q$m_N)) / 2 +
+    sum(log(plogis(xi)) - xi / 2 + lambda_xi(xi) * xi^2)
+}
+
+xi <- rep(1, nrow(train))
+iterations <- tibble()
+for (i in 1:15) {
+  q <- update_q(xi)
+  iterations <- bind_rows(iterations,
+                          tibble(iteration = i, w0 = q$m_N[1], w1 = q$m_N[2],
+                                 bound = lower_bound(q, xi)))
+  xi <- sqrt(rowSums((Phi %*% (q$S_N + q$m_N %*% t(q$m_N))) * Phi))
+}
+
+log_post <- function(w) {
+  sum(dbinom(train$t, 1, plogis(Phi %*% w), log = TRUE)) +
+    sum(dnorm(w, log = TRUE))
+}
+
+laplace <- optim(c(0, 0), \(w) -log_post(w), method = "BFGS", hessian = TRUE)
+
+grid <- expand_grid(w0 = seq(-4, 2.5, by = 0.02),
+                    w1 = seq(-1, 4.5, by = 0.02)) |>
+  mutate(p = exp(map2_dbl(w0, w1, \(w0, w1) log_post(c(w0, w1)))))
+
+tibble(log_evidence = log(sum(grid$p) * 0.02^2),
+       final_bound = last(iterations$bound))
+```
+
+###
+
+The exact log evidence is -9.69, so the variational bound, which stopped at -10.4, ends about 0.7 short of it. A lower bound promises only to stay below the truth, and part of this gap comes from the sigmoid bounds, each of which is loose away from its two points of contact.
+
+### Exercise 10
+
+Keep everything that makes `grid`. Replace the table with one that compares four answers, one row each, with columns for the means and standard deviations of `w0` and `w1`. The four are maximum likelihood from `glm()`, with its standard errors as the standard deviations, the Laplace approximation, the variational approximation from the last iteration, and the exact posterior from `grid`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: variational-logistic-regression-10
+#| echo: false
+learnr2::question(
+  "Keep everything that makes grid. Replace the table with one that compares four answers, one row each, with columns for the means and standard deviations of w0 and w1. The four are maximum likelihood from glm(), with its standard errors as the standard deviations, the Laplace approximation, the variational approximation from the last iteration, and the exact posterior from grid. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: variational-logistic-regression-10-answer
+#| echo: true
+lambda_xi <- function(xi) (plogis(xi) - 1 / 2) / (2 * xi)
+
+set.seed(1)
+train <- tibble(x = runif(30, -3, 3),
+                t = rbinom(30, 1, plogis(-1 + 2 * x)))
+
+Phi <- cbind(1, train$x)
+
+update_q <- function(xi) {
+  S_N <- solve(diag(2) + 2 * t(Phi) %*% (lambda_xi(xi) * Phi))
+  m_N <- S_N %*% colSums((train$t - 1 / 2) * Phi)
+  list(m_N = m_N[, 1], S_N = S_N)
+}
+
+lower_bound <- function(q, xi) {
+  log(det(q$S_N)) / 2 + sum(q$m_N * solve(q$S_N, q$m_N)) / 2 +
+    sum(log(plogis(xi)) - xi / 2 + lambda_xi(xi) * xi^2)
+}
+
+xi <- rep(1, nrow(train))
+iterations <- tibble()
+for (i in 1:15) {
+  q <- update_q(xi)
+  iterations <- bind_rows(iterations,
+                          tibble(iteration = i, w0 = q$m_N[1], w1 = q$m_N[2],
+                                 bound = lower_bound(q, xi)))
+  xi <- sqrt(rowSums((Phi %*% (q$S_N + q$m_N %*% t(q$m_N))) * Phi))
+}
+
+log_post <- function(w) {
+  sum(dbinom(train$t, 1, plogis(Phi %*% w), log = TRUE)) +
+    sum(dnorm(w, log = TRUE))
+}
+
+laplace <- optim(c(0, 0), \(w) -log_post(w), method = "BFGS", hessian = TRUE)
+
+grid <- expand_grid(w0 = seq(-4, 2.5, by = 0.02),
+                    w1 = seq(-1, 4.5, by = 0.02)) |>
+  mutate(p = exp(map2_dbl(w0, w1, \(w0, w1) log_post(c(w0, w1)))))
+
+ml <- glm(t ~ x, family = binomial, data = train)
+exact <- cov.wt(cbind(grid$w0, grid$w1), wt = grid$p / sum(grid$p), method = "ML")
+
+summarize_gaussian <- function(method, mean, cov) {
+  tibble(method, w0 = mean[1], w1 = mean[2],
+         sd_w0 = sqrt(cov[1, 1]), sd_w1 = sqrt(cov[2, 2]))
+}
+
+bind_rows(
+  summarize_gaussian("Maximum likelihood", coef(ml), vcov(ml)),
+  summarize_gaussian("Laplace", laplace$par, solve(laplace$hessian)),
+  summarize_gaussian("Variational", q$m_N, q$S_N),
+  summarize_gaussian("Exact", exact$center, exact$cov)
+)
+```
+
+###
+
+The variational mean of the slope, 1.60, is closer to the exact 1.69 than the Laplace peak, 1.53, is, and all three sit far below maximum likelihood's 2.44. But the variational standard deviations, 0.408 and 0.273, fall well short of the exact 0.540 and 0.465, while the Laplace ones, 0.523 and 0.445, come close.
+
+### Exercise 11
+
+Keep everything that makes `ml` and `exact`, and replace the table with a plot of the posterior density of the slope, `w1`, under the exact posterior, the Laplace approximation, and the variational approximation, one colored line each. For the exact curve, add up `p` over `w0` at each value of `w1`, and scale the result so that it integrates to 1. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: variational-logistic-regression-11
+#| echo: false
+learnr2::question(
+  "Keep everything that makes ml and exact, and replace the table with a plot of the posterior density of the slope, w1, under the exact posterior, the Laplace approximation, and the variational approximation, one colored line each. For the exact curve, add up p over w0 at each value of w1, and scale the result so that it integrates to 1. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: variational-logistic-regression-11-answer
+#| echo: true
+#| fig-alt: "Line chart of the posterior density of the slope w1, from -1 to 4.5, under the exact posterior, the Laplace approximation, and the variational approximation. All three peak near 1.6, but the variational curve is much taller and narrower than the other two, which nearly coincide."
+lambda_xi <- function(xi) (plogis(xi) - 1 / 2) / (2 * xi)
+
+set.seed(1)
+train <- tibble(x = runif(30, -3, 3),
+                t = rbinom(30, 1, plogis(-1 + 2 * x)))
+
+Phi <- cbind(1, train$x)
+
+update_q <- function(xi) {
+  S_N <- solve(diag(2) + 2 * t(Phi) %*% (lambda_xi(xi) * Phi))
+  m_N <- S_N %*% colSums((train$t - 1 / 2) * Phi)
+  list(m_N = m_N[, 1], S_N = S_N)
+}
+
+lower_bound <- function(q, xi) {
+  log(det(q$S_N)) / 2 + sum(q$m_N * solve(q$S_N, q$m_N)) / 2 +
+    sum(log(plogis(xi)) - xi / 2 + lambda_xi(xi) * xi^2)
+}
+
+xi <- rep(1, nrow(train))
+iterations <- tibble()
+for (i in 1:15) {
+  q <- update_q(xi)
+  iterations <- bind_rows(iterations,
+                          tibble(iteration = i, w0 = q$m_N[1], w1 = q$m_N[2],
+                                 bound = lower_bound(q, xi)))
+  xi <- sqrt(rowSums((Phi %*% (q$S_N + q$m_N %*% t(q$m_N))) * Phi))
+}
+
+log_post <- function(w) {
+  sum(dbinom(train$t, 1, plogis(Phi %*% w), log = TRUE)) +
+    sum(dnorm(w, log = TRUE))
+}
+
+laplace <- optim(c(0, 0), \(w) -log_post(w), method = "BFGS", hessian = TRUE)
+
+grid <- expand_grid(w0 = seq(-4, 2.5, by = 0.02),
+                    w1 = seq(-1, 4.5, by = 0.02)) |>
+  mutate(p = exp(map2_dbl(w0, w1, \(w0, w1) log_post(c(w0, w1)))))
+
+ml <- glm(t ~ x, family = binomial, data = train)
+exact <- cov.wt(cbind(grid$w0, grid$w1), wt = grid$p / sum(grid$p), method = "ML")
+
+grid |>
+  summarize(Exact = sum(p), .by = w1) |>
+  mutate(Exact = Exact / sum(Exact) / 0.02,
+         Laplace = dnorm(w1, laplace$par[2], sqrt(solve(laplace$hessian)[2, 2])),
+         Variational = dnorm(w1, q$m_N[2], sqrt(q$S_N[2, 2]))) |>
+  pivot_longer(-w1, names_to = "method", values_to = "density") |>
+  ggplot(aes(x = w1, y = density, color = method)) +
+  geom_line()
+```
+
+###
+
+The variational curve rises to a height of 1.46, against 0.876 for the exact one, because its standard deviation is too small. The exact density also leans to the right, with a longer tail toward large slopes, a shape that neither Gaussian can copy.
+
+### Exercise 12
+
+Improve the plot. Add a dashed vertical line at the maximum likelihood slope, put the legend below the plot, and give it a minimal theme. Drop the y-axis, since the values of a density are not worth reading. Add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: variational-logistic-regression-12
+#| echo: false
+learnr2::question(
+  "Improve the plot. Add a dashed vertical line at the maximum likelihood slope, put the legend below the plot, and give it a minimal theme. Drop the y-axis, since the values of a density are not worth reading. Add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: variational-logistic-regression-12-answer
+#| echo: true
+#| fig-alt: "Line chart of the posterior density of the slope w1 under the exact posterior, the Laplace approximation, and the variational approximation, with a dashed vertical line at the maximum likelihood slope. The variational posterior is centered near the exact one but is far too narrow, and all three sit well below the maximum likelihood slope."
+lambda_xi <- function(xi) (plogis(xi) - 1 / 2) / (2 * xi)
+
+set.seed(1)
+train <- tibble(x = runif(30, -3, 3),
+                t = rbinom(30, 1, plogis(-1 + 2 * x)))
+
+Phi <- cbind(1, train$x)
+
+update_q <- function(xi) {
+  S_N <- solve(diag(2) + 2 * t(Phi) %*% (lambda_xi(xi) * Phi))
+  m_N <- S_N %*% colSums((train$t - 1 / 2) * Phi)
+  list(m_N = m_N[, 1], S_N = S_N)
+}
+
+lower_bound <- function(q, xi) {
+  log(det(q$S_N)) / 2 + sum(q$m_N * solve(q$S_N, q$m_N)) / 2 +
+    sum(log(plogis(xi)) - xi / 2 + lambda_xi(xi) * xi^2)
+}
+
+xi <- rep(1, nrow(train))
+iterations <- tibble()
+for (i in 1:15) {
+  q <- update_q(xi)
+  iterations <- bind_rows(iterations,
+                          tibble(iteration = i, w0 = q$m_N[1], w1 = q$m_N[2],
+                                 bound = lower_bound(q, xi)))
+  xi <- sqrt(rowSums((Phi %*% (q$S_N + q$m_N %*% t(q$m_N))) * Phi))
+}
+
+log_post <- function(w) {
+  sum(dbinom(train$t, 1, plogis(Phi %*% w), log = TRUE)) +
+    sum(dnorm(w, log = TRUE))
+}
+
+laplace <- optim(c(0, 0), \(w) -log_post(w), method = "BFGS", hessian = TRUE)
+
+grid <- expand_grid(w0 = seq(-4, 2.5, by = 0.02),
+                    w1 = seq(-1, 4.5, by = 0.02)) |>
+  mutate(p = exp(map2_dbl(w0, w1, \(w0, w1) log_post(c(w0, w1)))))
+
+ml <- glm(t ~ x, family = binomial, data = train)
+exact <- cov.wt(cbind(grid$w0, grid$w1), wt = grid$p / sum(grid$p), method = "ML")
+
+grid |>
+  summarize(Exact = sum(p), .by = w1) |>
+  mutate(Exact = Exact / sum(Exact) / 0.02,
+         Laplace = dnorm(w1, laplace$par[2], sqrt(solve(laplace$hessian)[2, 2])),
+         Variational = dnorm(w1, q$m_N[2], sqrt(q$S_N[2, 2]))) |>
+  pivot_longer(-w1, names_to = "method", values_to = "density") |>
+  ggplot(aes(x = w1, y = density, color = method)) +
+  geom_vline(xintercept = coef(ml)[2], linetype = "dashed") +
+  geom_line() +
+  theme_minimal() +
+  theme(legend.position = "bottom",
+        axis.text.y = element_blank(),
+        axis.ticks.y = element_blank()) +
+  labs(
+    title = "Posterior Distributions of the Slope in a Logistic Regression",
+    subtitle = "The variational posterior is centered near the exact one but is far too narrow,\nand all three posteriors sit well below the maximum likelihood slope (dashed)",
+    x = "Slope w1",
+    y = NULL,
+    color = NULL,
+    caption = "Source: 30 simulated points with true slope 2, seed 1"
+  )
+```
+
+###
+
+Each point adds $2\lambda(\xi_n)\boldsymbol{\phi}_n\boldsymbol{\phi}_n^{\mathrm{T}}$ to the precision of $q(\mathbf{w})$, and $2\lambda(\xi)$ exceeds the sigmoid's own curvature, $\sigma(\xi)\{1 - \sigma(\xi)\}$, by more the farther a point lies from the boundary: 0.151 against 0.045 at $\xi = 3$. So the variational Gaussian treats well-classified points as more informative than they are, and the book's claim of better accuracy than Laplace holds here for the center of the posterior but not for its spread.
+
+## Summary
+
+This tutorial covered Chapter 10: Approximate Inference from [*Pattern Recognition and Machine Learning*](https://www.microsoft.com/en-us/research/people/cmbishop/prml-book/) by Christopher M. Bishop. You approximated posterior distributions with products of independent factors, for a correlated Gaussian and for the mean and precision of a Gaussian, and compared each approximation with the exact answer. You then fitted a Bayesian logistic regression by bounding the logistic sigmoid with a Gaussian-shaped function, and set the result beside maximum likelihood, the Laplace approximation, and the exact posterior.
+
+For more on the univariate Gaussian example and on variational methods in general, read Chapter 33 of [*Information Theory, Inference, and Learning Algorithms*](https://www.inference.org.uk/itila/book.html) by David MacKay, which the chapter cites. For a modern survey written for statisticians, read [*Variational Inference: A Review for Statisticians*](https://arxiv.org/abs/1601.00670) by David Blei, Alp Kucukelbir, and Jon McAuliffe.
+
+### Exercise 1
+
+Render one last time. Your page should show your table of standard deviations and your two finished plots. Commit and push.
+
+Open your repo on GitHub, click `analysis.qmd`, and paste the URL of that page below.
+
+```{r}
+#| label: summary-1
+#| echo: false
+learnr2::question(
+  "Render one last time. Your page should show your table of standard deviations and your two finished plots. Commit and push. Open your repo on GitHub, click analysis.qmd, and paste the URL of that page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://github.com/your-github-username/approximate-inference/blob/main/analysis.qmd
+```
+
+###
+
+Applied to a mixture of Gaussians (the book's Section 10.2), the factorized method gives updates that look like EM's, but a component can no longer collapse onto a single point, and surplus components fade away. In the book's run on the Old Faithful data with six components and a Dirichlet prior with $\alpha_0 = 0.001$, only two components end with mixing coefficients that differ noticeably from zero.
+
+### Exercise 2
+
+Publish your analysis to GitHub Pages. In a bash Terminal, run:
+
+```bash
+quarto publish gh-pages analysis.qmd
+```
+
+Paste the URL of your published page below.
+
+```{r}
+#| label: summary-2
+#| echo: false
+learnr2::question(
+  "Publish your analysis to GitHub Pages. In a bash Terminal, run: quarto publish gh-pages analysis.qmd. Paste the URL of your published page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://your-github-username.github.io/approximate-inference/
+```
+
+###
+
+*Expectation propagation*, the chapter's last method (Section 10.7), minimizes $\mathrm{KL}(p\|q)$ instead, one factor at a time, by matching the moments of $q$ to those of the true factor combined with the rest of the approximation. Like the $\mathrm{KL}(p\|q)$ row of your first table, it spreads mass widely rather than squeezing it, so it gives poor answers for mixtures but often beats both the Laplace and the local variational methods on logistic-type models, though unlike variational Bayes it is not guaranteed to converge.
+
+## Your Answers
+
+```{r}
+#| label: your-answers-1
+#| echo: false
+learnr2::question(
+  "How many minutes, approximately, did it take you to complete this
+  tutorial? For example, an hour and a half would be 90 minutes.",
+  type = "reflection_editable",
+  validate = "integer"
+)
+```
+
+```{r}
+#| label: your-answers-2
+#| echo: false
+learnr2::download_answers_button(filename_prefix = "approximate-inference")
+```

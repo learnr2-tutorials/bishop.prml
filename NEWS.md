@@ -1,5 +1,8 @@
 # bishop.prml (development version)
 
+* Added the tutorial for Chapter 10, *Approximate Inference* (`approximate-
+  inference`), which corrects two of the chapter's misprinted equations.
+
 * Added the tutorial for Chapter 12, *Continuous Latent Variables*
   (`continuous-latent-variables`).
 
