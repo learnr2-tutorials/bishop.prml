@@ -1,5 +1,8 @@
 # bishop.prml (development version)
 
+* Added the tutorial for Chapter 7, *Sparse Kernel Machines* (`sparse-kernel-
+  machines`).
+
 * Added the tutorial for Chapter 8, *Graphical Models* (`graphical-models`).
 
 * Added the tutorial for Chapter 5, *Neural Networks* (`neural-networks`).

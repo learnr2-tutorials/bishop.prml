@@ -17,6 +17,7 @@
 #'   \item \strong{Linear Models for Classification} (linear-classification): Chapter 4 --- least squares for classification, Fisher's linear discriminant and lda(), generative Gaussian classifiers, logistic regression by IRLS and glm(), probit, the Laplace approximation, robustness to outliers
 #'   \item \strong{Neural Networks} (neural-networks): Chapter 5 --- forward propagation, backpropagation and finite-difference checks, gradient descent and BFGS, nnet, local minima, early stopping, weight decay
 #'   \item \strong{Kernel Methods} (kernel-methods): Chapter 6 --- dual representations, valid kernels, kernel ridge regression, Nadaraya-Watson, Gaussian process priors, predictions, and maximum likelihood hyperparameters
+#'   \item \strong{Sparse Kernel Machines} (sparse-kernel-machines): Chapter 7 --- the SVM dual as a quadratic program, support vectors, soft margins and C, Gaussian kernels and gamma, the relevance vector machine and its sparsity
 #'   \item \strong{Graphical Models} (graphical-models): Chapter 8 --- Bayesian networks, ancestral sampling, d-separation and explaining away, Markov random fields, image de-noising by iterated conditional modes
 #' }
 #'

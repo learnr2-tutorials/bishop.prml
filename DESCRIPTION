@@ -25,9 +25,12 @@ Imports:
     learnr2
 Suggests:
     DiceKriging,
+    e1071,
+    kernlab,
     knitr,
     MASS,
     nnet,
+    quadprog,
     quarto,
     testthat,
     tidyverse

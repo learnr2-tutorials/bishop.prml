@@ -1,0 +1,1539 @@
+---
+title: "Sparse Kernel Machines"
+subtitle: "Support vector machines solved through their dual, soft margins and Gaussian kernels, and the relevance vector machine."
+format: live-html
+engine: knitr
+toc: true
+toc-depth: 2
+learnr2:
+  ordering: 7
+---
+
+{{< include _extensions/r-wasm/live/_knitr.qmd >}}
+
+```{r}
+#| label: setup
+#| include: false
+library(tidyverse)
+library(quadprog)
+library(e1071)
+library(kernlab)
+knitr::opts_chunk$set(out.width = "90%")
+```
+
+## Student Information
+
+```{r}
+#| label: student-information-1
+#| echo: false
+learnr2::student_info()
+```
+
+## Introduction
+
+This tutorial covers Chapter 7: Sparse Kernel Machines from [*Pattern Recognition and Machine Learning*](https://www.microsoft.com/en-us/research/people/cmbishop/prml-book/) by Christopher M. Bishop. You will fit a support vector machine by solving its dual problem as a quadratic program, find the few training points that fix its decision boundary, watch the penalty $C$ and the kernel width $\gamma$ reshape that boundary, and then build a relevance vector machine that prunes its own basis functions until only a handful remain.
+
+### Exercise 1
+
+You should be doing this tutorial in a repo named `sparse-kernel-machines`. If you are not, create one and then connect to it.
+
+Create a new file, `analysis.qmd`, with the title `"Sparse Kernel Machines"` and your name as the author. In a bash Terminal, render it:
+
+```bash
+quarto render analysis.qmd
+```
+
+Open `analysis.html` with Live Server (right-click it in the Explorer → **Open with Live Server**) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to "Render" when we want you to take these steps.
+
+Create a `.gitignore` with `analysis_files` followed by a blank line. Commit and push. Use AI however you like.
+
+If `show_file()` fails, it is probably because you have not yet loaded `library(learnr2)` in the R Terminal.
+
+In the R Terminal, run `show_file(".gitignore")`. CP/CR.
+
+```{r}
+#| label: introduction-1
+#| echo: false
+learnr2::question(
+  "You should be doing this tutorial in a repo named sparse-kernel-machines. If you are not, create one and then connect to it. Create a new file, analysis.qmd, with the title \"Sparse Kernel Machines\" and your name as the author. In a bash Terminal, render it: quarto render analysis.qmd Open analysis.html with Live Server (right-click it in the Explorer → Open with Live Server) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to \"Render\" when we want you to take these steps. Create a .gitignore with analysis_files followed by a blank line. Commit and push. Use AI however you like. If show_file() fails, it is probably because you have not yet loaded library(learnr2) in the R Terminal. In the R Terminal, run show_file(\".gitignore\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_files
+```
+
+###
+
+The kernel methods of the book's Chapter 6 need the kernel $k(\mathbf{x}_n, \mathbf{x}_m)$ for every pair of training points, which is slow to fit and slow to predict with when the training set is large. A *sparse* kernel machine predicts from the kernel at only a subset of the training points, and the trick of this chapter is to make the fitting itself choose that subset.
+
+### Exercise 2
+
+Add a chunk to `analysis.qmd` that loads the **[tidyverse](https://www.tidyverse.org/)**, **[quadprog](https://cran.r-project.org/package=quadprog)**, **[e1071](https://cran.r-project.org/package=e1071)**, and **[kernlab](https://cran.r-project.org/package=kernlab)**, with `#| message: false` so the startup messages stay out of the rendered page. Add `execute: echo: false` to the YAML header. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: introduction-2
+#| echo: false
+learnr2::question(
+  "Add a chunk to analysis.qmd that loads the tidyverse, quadprog, e1071, and kernlab, with #| message: false so the startup messages stay out of the rendered page. Add execute: echo: false to the YAML header. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+library(tidyverse)
+library(quadprog)
+library(e1071)
+library(kernlab)
+```
+
+###
+
+**quadprog** solves quadratic programs, the problem class an SVM's training falls into. **e1071** and **kernlab** both fit SVMs with LIBSVM, the standard C++ library, and **kernlab** also fits relevance vector machines, so each method you code by hand has a package version to check it against.
+
+## Maximum margin classifiers
+
+A support vector machine (SVM) classifies an input by the sign of $y(\mathbf{x}) = \mathbf{w}^T\phi(\mathbf{x}) + b$ (the book's (7.1)), with targets $t_n$ of $-1$ or $1$. You will simulate two overlapping classes, fit the machine by solving its dual problem, and find out which training points it actually needs.
+
+### Exercise 1
+
+Add a chunk with a function, `make_classes()`, that takes a number of points `N` and returns a tibble with three columns: `x1` and `x2`, each drawn from a Gaussian with standard deviation 1, and `t`, the class, which alternates between -1 and 1. Each point's `x1` and `x2` have mean equal to its `t`. Then set the seed to 1 and use `make_classes()` to make `train`, with 100 points, and `test`, with 1,000 points. Print `train`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: maximum-margin-classifiers-1
+#| echo: false
+learnr2::question(
+  "Add a chunk with a function, make_classes(), that takes a number of points N and returns a tibble with three columns: x1 and x2, each drawn from a Gaussian with standard deviation 1, and t, the class, which alternates between -1 and 1. Each point's x1 and x2 have mean equal to its t. Then set the seed to 1 and use make_classes() to make train, with 100 points, and test, with 1,000 points. Print train. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: maximum-margin-classifiers-1-answer
+#| echo: true
+make_classes <- function(N) {
+  t <- rep(c(-1, 1), length.out = N)
+  tibble(x1 = rnorm(N, mean = t), x2 = rnorm(N, mean = t), t = t)
+}
+
+set.seed(1)
+train <- make_classes(100)
+test <- make_classes(1000)
+
+train
+```
+
+###
+
+Class -1 centers on $(-1, -1)$ and class 1 on $(1, 1)$, each with a spread of 1, so the two clouds overlap and no straight line can split the training points without error. The book starts with classes that a line can separate and then drops that assumption, and these data need the second version.
+
+### Exercise 2
+
+Add a new chunk that makes a scatter plot of `train`, with `x1` on the x-axis, `x2` on the y-axis, and the points colored by class. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: maximum-margin-classifiers-2
+#| echo: false
+learnr2::question(
+  "Add a new chunk that makes a scatter plot of train, with x1 on the x-axis, x2 on the y-axis, and the points colored by class. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: maximum-margin-classifiers-2-answer
+#| echo: true
+#| fig-alt: "Scatterplot of the 100 training points, x2 against x1, colored by class. Class -1 clusters at the lower left and class 1 at the upper right, and the two clouds mix along a diagonal band through the origin."
+ggplot(train, aes(x = x1, y = x2, color = factor(t))) +
+  geom_point()
+```
+
+###
+
+The classes mix along a band through the origin, around the line $x_1 + x_2 = 0$, which is the best boundary for the true distributions. Many lines leave most points on their own side, and the perceptron of the book's Chapter 4 would stop at whichever such line it reached first.
+
+### Exercise 3
+
+The SVM picks the boundary with the largest *margin*, the distance from the boundary to the closest point. Letting some points break the margin, at a cost $C$ per unit of violation, leads to the dual problem: maximize $\widetilde{L}(\mathbf{a}) = \sum_n a_n - \frac{1}{2}\sum_n\sum_m a_n a_m t_n t_m k(\mathbf{x}_n, \mathbf{x}_m)$ (the book's (7.32)), subject to $0 \le a_n \le C$ and $\sum_n a_n t_n = 0$ (the book's (7.33) and (7.34)).
+
+Replace the code in that chunk so that it solves this problem for `train` with **quadprog**, using the linear kernel $k(\mathbf{x}, \mathbf{x}') = \mathbf{x}^T\mathbf{x}'$ and $C = 1$. **quadprog** needs a strictly positive definite matrix, so add $10^{-8}$ to the diagonal of the quadratic term. Show how many of the 100 values of $a_n$ are 0, how many are $C$, and how many lie between, counting a value within $10^{-6}$ of a bound as on it. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: maximum-margin-classifiers-3
+#| echo: false
+learnr2::question(
+  "The SVM picks the boundary with the largest margin, the distance from the boundary to the closest point. Letting some points break the margin, at a cost C per unit of violation, leads to the dual problem: maximize L~(a) = sum_n a_n - 1/2 sum_n sum_m a_n a_m t_n t_m k(x_n, x_m) (the book's (7.32)), subject to 0 <= a_n <= C and sum_n a_n t_n = 0 (the book's (7.33) and (7.34)). Replace the code in that chunk so that it solves this problem for train with quadprog, using the linear kernel k(x, x') = x^T x' and C = 1. quadprog needs a strictly positive definite matrix, so add 10^-8 to the diagonal of the quadratic term. Show how many of the 100 values of a_n are 0, how many are C, and how many lie between, counting a value within 10^-6 of a bound as on it. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: maximum-margin-classifiers-3-answer
+#| echo: true
+X <- as.matrix(select(train, x1, x2))
+N <- nrow(X)
+
+a <- solve.QP(Dmat = outer(train$t, train$t) * tcrossprod(X) + diag(1e-8, N),
+              dvec = rep(1, N),
+              Amat = cbind(train$t, diag(N), -diag(N)),
+              bvec = c(0, rep(0, N), rep(-1, N)),
+              meq = 1)$solution
+
+tibble(a) |>
+  count(a = case_when(a < 1e-6 ~ "a = 0",
+                      a > 1 - 1e-6 ~ "a = C",
+                      .default = "0 < a < C"))
+```
+
+###
+
+Only 23 of the 100 multipliers are nonzero, and a point with $a_n = 0$ drops out of the prediction $y(\mathbf{x}) = \sum_n a_n t_n k(\mathbf{x}, \mathbf{x}_n) + b$ (the book's (7.13)). The 23 that remain are the *support vectors*, and the other 77 points could be thrown away once training is done.
+
+### Exercise 4
+
+Replace the code in that chunk with a function, `fit_svm()`, that takes an input matrix `X`, targets `t`, and `C`, solves the dual as in Exercise 3, moves any $a_n$ within $10^{-6} C$ of a bound onto that bound, and returns a list holding $\mathbf{a}$ and the bias $b$. Find $b$ by averaging $t_n - \sum_m a_m t_m k(\mathbf{x}_n, \mathbf{x}_m)$ over the points with $0 < a_n < C$ (the book's (7.37)). Below the function, fit `train` with $C = 1$, and show the weight vector $\mathbf{w} = \sum_n a_n t_n \mathbf{x}_n$ (the book's (7.29)), $b$, and the margin, $1/\|\mathbf{w}\|$. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: maximum-margin-classifiers-4
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk with a function, fit_svm(), that takes an input matrix X, targets t, and C, solves the dual as in Exercise 3, moves any a_n within 10^-6 C of a bound onto that bound, and returns a list holding a and the bias b. Find b by averaging t_n - sum_m a_m t_m k(x_n, x_m) over the points with 0 < a_n < C (the book's (7.37)). Below the function, fit train with C = 1, and show the weight vector w = sum_n a_n t_n x_n (the book's (7.29)), b, and the margin, 1/||w||. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: maximum-margin-classifiers-4-answer
+#| echo: true
+fit_svm <- function(X, t, C) {
+  N <- nrow(X)
+  K <- tcrossprod(X)
+  a <- solve.QP(Dmat = outer(t, t) * K + diag(1e-8, N), dvec = rep(1, N),
+                Amat = cbind(t, diag(N), -diag(N)),
+                bvec = c(0, rep(0, N), rep(-C, N)), meq = 1)$solution
+  a[a < 1e-6 * C] <- 0
+  a[a > C * (1 - 1e-6)] <- C
+  M <- a > 0 & a < C
+  b <- mean(t[M] - K[M, ] %*% (a * t))
+  list(a = a, b = b)
+}
+
+X <- as.matrix(select(train, x1, x2))
+fit <- fit_svm(X, train$t, C = 1)
+w <- colSums(fit$a * train$t * X)
+
+tibble(w1 = w[1], w2 = w[2], b = fit$b, margin = 1 / sqrt(sum(w^2)))
+```
+
+###
+
+The boundary, $0.976 x_1 + 1.32 x_2 + 0.011 = 0$, runs close to the best line $x_1 + x_2 = 0$, with a margin of 0.608 on each side. Any point with $0 < a_n < C$ sits exactly on the margin and gives $b$ by itself, but averaging over all of them is steadier against rounding error.
+
+### Exercise 5
+
+Keep `fit_svm()`. Below it, also fit `train` with the linear SVM of **e1071**, with $C = 1$ and no rescaling of the inputs. Replace the table with one that has a row for each fit, showing the number of support vectors, the two entries of $\mathbf{w}$, and $b$. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: maximum-margin-classifiers-5
+#| echo: false
+learnr2::question(
+  "Keep fit_svm(). Below it, also fit train with the linear SVM of e1071, with C = 1 and no rescaling of the inputs. Replace the table with one that has a row for each fit, showing the number of support vectors, the two entries of w, and b. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: maximum-margin-classifiers-5-answer
+#| echo: true
+fit_svm <- function(X, t, C) {
+  N <- nrow(X)
+  K <- tcrossprod(X)
+  a <- solve.QP(Dmat = outer(t, t) * K + diag(1e-8, N), dvec = rep(1, N),
+                Amat = cbind(t, diag(N), -diag(N)),
+                bvec = c(0, rep(0, N), rep(-C, N)), meq = 1)$solution
+  a[a < 1e-6 * C] <- 0
+  a[a > C * (1 - 1e-6)] <- C
+  M <- a > 0 & a < C
+  b <- mean(t[M] - K[M, ] %*% (a * t))
+  list(a = a, b = b)
+}
+
+X <- as.matrix(select(train, x1, x2))
+fit <- fit_svm(X, train$t, C = 1)
+w <- colSums(fit$a * train$t * X)
+
+e1071_fit <- svm(factor(t) ~ x1 + x2, data = train, kernel = "linear",
+                 cost = 1, scale = FALSE)
+w_e1071 <- drop(t(e1071_fit$coefs) %*% e1071_fit$SV)
+
+tibble(method = c("quadprog", "e1071"),
+       support_vectors = c(sum(fit$a > 0), e1071_fit$tot.nSV),
+       w1 = c(w[1], w_e1071[1]),
+       w2 = c(w[2], w_e1071[2]),
+       b = c(fit$b, -e1071_fit$rho))
+```
+
+###
+
+**e1071** keeps the same 23 support vectors, but its $\mathbf{w}$ and $b$ have the opposite sign, because LIBSVM counts the class of the first row it sees, here -1, as its positive class. The leftover differences in the third digit come from LIBSVM's default stopping tolerance of 0.001.
+
+### Exercise 6
+
+Give the list that `fit_svm()` returns a third element, `y`, a function that takes a matrix of new inputs and returns $y(\mathbf{x}) = \sum_n a_n t_n k(\mathbf{x}, \mathbf{x}_n) + b$ (the book's (7.13)) for each row. Keep `fit_svm()`, and replace the rest with code that groups the 100 training points by whether $a_n = 0$, $0 < a_n < C$, or $a_n = C$, and shows, for each group, the number of points and the smallest and largest value of $t_n y(\mathbf{x}_n)$. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: maximum-margin-classifiers-6
+#| echo: false
+learnr2::question(
+  "Give the list that fit_svm() returns a third element, y, a function that takes a matrix of new inputs and returns y(x) = sum_n a_n t_n k(x, x_n) + b (the book's (7.13)) for each row. Keep fit_svm(), and replace the rest with code that groups the 100 training points by whether a_n = 0, 0 < a_n < C, or a_n = C, and shows, for each group, the number of points and the smallest and largest value of t_n y(x_n). Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: maximum-margin-classifiers-6-answer
+#| echo: true
+fit_svm <- function(X, t, C) {
+  N <- nrow(X)
+  K <- tcrossprod(X)
+  a <- solve.QP(Dmat = outer(t, t) * K + diag(1e-8, N), dvec = rep(1, N),
+                Amat = cbind(t, diag(N), -diag(N)),
+                bvec = c(0, rep(0, N), rep(-C, N)), meq = 1)$solution
+  a[a < 1e-6 * C] <- 0
+  a[a > C * (1 - 1e-6)] <- C
+  M <- a > 0 & a < C
+  b <- mean(t[M] - K[M, ] %*% (a * t))
+  list(a = a, b = b, y = \(X_new) drop(tcrossprod(X_new, X) %*% (a * t)) + b)
+}
+
+X <- as.matrix(select(train, x1, x2))
+fit <- fit_svm(X, train$t, C = 1)
+
+train |>
+  mutate(a = case_when(fit$a == 0 ~ "a = 0",
+                       fit$a == 1 ~ "a = C",
+                       .default = "0 < a < C"),
+         ty = t * fit$y(X)) |>
+  summarize(n = n(), min_ty = min(ty), max_ty = max(ty), .by = a)
+```
+
+###
+
+The groups follow the conditions (7.25) to (7.28): points with $a_n = 0$ lie outside the margin, with $t_n y(\mathbf{x}_n)$ of at least 1.02, the 3 with $0 < a_n < C$ lie on it, at 1.00, and the 20 with $a_n = C$ fall inside it, with slack $\xi_n = 1 - t_n y(\mathbf{x}_n) > 0$. Eight of those 20 have $t_n y(\mathbf{x}_n) < 0$ and are misclassified, and the slacks add up to 18.1, an upper bound on that count.
+
+### Exercise 7
+
+Replace the table with a scatter plot of `train`, colored by class, with the support vectors circled, the decision boundary $y(\mathbf{x}) = 0$ drawn as a solid line, and the margin boundaries $y(\mathbf{x}) = -1$ and $y(\mathbf{x}) = 1$ drawn as dashed lines. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: maximum-margin-classifiers-7
+#| echo: false
+learnr2::question(
+  "Replace the table with a scatter plot of train, colored by class, with the support vectors circled, the decision boundary y(x) = 0 drawn as a solid line, and the margin boundaries y(x) = -1 and y(x) = 1 drawn as dashed lines. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: maximum-margin-classifiers-7-answer
+#| echo: true
+#| fig-alt: "Scatterplot of the training points, x2 against x1, colored by class, with a solid line running from upper left to lower right between the classes and a dashed line on each side of it. The circled support vectors all lie on a dashed line, between the dashed lines, or on the wrong side of the solid line."
+fit_svm <- function(X, t, C) {
+  N <- nrow(X)
+  K <- tcrossprod(X)
+  a <- solve.QP(Dmat = outer(t, t) * K + diag(1e-8, N), dvec = rep(1, N),
+                Amat = cbind(t, diag(N), -diag(N)),
+                bvec = c(0, rep(0, N), rep(-C, N)), meq = 1)$solution
+  a[a < 1e-6 * C] <- 0
+  a[a > C * (1 - 1e-6)] <- C
+  M <- a > 0 & a < C
+  b <- mean(t[M] - K[M, ] %*% (a * t))
+  list(a = a, b = b, y = \(X_new) drop(tcrossprod(X_new, X) %*% (a * t)) + b)
+}
+
+X <- as.matrix(select(train, x1, x2))
+fit <- fit_svm(X, train$t, C = 1)
+w <- colSums(fit$a * train$t * X)
+
+train |>
+  mutate(support_vector = fit$a > 0) |>
+  ggplot(aes(x = x1, y = x2)) +
+  geom_point(aes(color = factor(t))) +
+  geom_point(data = \(d) filter(d, support_vector), shape = 1, size = 4) +
+  geom_abline(intercept = -fit$b / w[2], slope = -w[1] / w[2]) +
+  geom_abline(intercept = (c(-1, 1) - fit$b) / w[2], slope = -w[1] / w[2],
+              linetype = "dashed")
+```
+
+###
+
+Every uncircled point lies outside the dashed lines on its own side, so you could move any of them, as long as it stayed there, and the boundary would not budge. That is where the SVM's sparsity comes from: only the points at or inside the margin push on the solution.
+
+### Exercise 8
+
+Keep `fit_svm()`. Replace the plot with a table that shows, for $C$ = 0.01, 0.1, 1, 10, and 100, the number of support vectors, the margin $1/\|\mathbf{w}\|$, and the error rate on `train` and on `test`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: maximum-margin-classifiers-8
+#| echo: false
+learnr2::question(
+  "Keep fit_svm(). Replace the plot with a table that shows, for C = 0.01, 0.1, 1, 10, and 100, the number of support vectors, the margin 1/||w||, and the error rate on train and on test. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: maximum-margin-classifiers-8-answer
+#| echo: true
+fit_svm <- function(X, t, C) {
+  N <- nrow(X)
+  K <- tcrossprod(X)
+  a <- solve.QP(Dmat = outer(t, t) * K + diag(1e-8, N), dvec = rep(1, N),
+                Amat = cbind(t, diag(N), -diag(N)),
+                bvec = c(0, rep(0, N), rep(-C, N)), meq = 1)$solution
+  a[a < 1e-6 * C] <- 0
+  a[a > C * (1 - 1e-6)] <- C
+  M <- a > 0 & a < C
+  b <- mean(t[M] - K[M, ] %*% (a * t))
+  list(a = a, b = b, y = \(X_new) drop(tcrossprod(X_new, X) %*% (a * t)) + b)
+}
+
+X <- as.matrix(select(train, x1, x2))
+X_test <- as.matrix(select(test, x1, x2))
+
+tibble(C = c(0.01, 0.1, 1, 10, 100)) |>
+  mutate(fit = map(C, \(C) fit_svm(X, train$t, C)),
+         support_vectors = map_int(fit, \(f) sum(f$a > 0)),
+         margin = map_dbl(fit, \(f) 1 / sqrt(sum(colSums(f$a * train$t * X)^2))),
+         train_error = map_dbl(fit, \(f) mean(sign(f$y(X)) != train$t)),
+         test_error = map_dbl(fit, \(f) mean(sign(f$y(X_test)) != test$t))) |>
+  select(-fit)
+```
+
+###
+
+As $C$ falls from 100 to 0.01, the margin widens from 0.455 to 1.78 and the support vectors grow from 19 to 73, while test error stays between 7.5% and 8.6%. The book rewrites the soft-margin objective as the *hinge loss* $\sum_n [1 - y_n t_n]_+$ plus $\lambda\|\mathbf{w}\|^2$, with $\lambda = (2C)^{-1}$ (its (7.44)), so $C$ works like the inverse of a ridge penalty, and the hinge's flat stretch at zero is what lets most $a_n$ vanish.
+
+### Exercise 9
+
+Swapping the linear kernel for another one changes nothing in the dual except the matrix of kernel values. The Gaussian kernel is $k(\mathbf{x}, \mathbf{x}') = \exp(-\gamma\|\mathbf{x} - \mathbf{x}'\|^2)$, which is the book's (6.23) with $\gamma = 1/(2\sigma^2)$.
+
+Give `fit_svm()` a fourth argument, `kernel`: a function that takes two input matrices and returns the matrix of kernel values between their rows, with the linear kernel as its default. Add a function, `rbf()`, that takes `gamma` and returns the Gaussian kernel with that $\gamma$. Replace the table with one that compares `fit_svm()` with the Gaussian (radial) SVM of **e1071**, both with $C = 1$, $\gamma = 1$, and no rescaling: the number of support vectors and the error rate on `test`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: maximum-margin-classifiers-9
+#| echo: false
+learnr2::question(
+  "Swapping the linear kernel for another one changes nothing in the dual except the matrix of kernel values. The Gaussian kernel is k(x, x') = exp(-gamma ||x - x'||^2), which is the book's (6.23) with gamma = 1/(2 sigma^2). Give fit_svm() a fourth argument, kernel: a function that takes two input matrices and returns the matrix of kernel values between their rows, with the linear kernel as its default. Add a function, rbf(), that takes gamma and returns the Gaussian kernel with that gamma. Replace the table with one that compares fit_svm() with the Gaussian (radial) SVM of e1071, both with C = 1, gamma = 1, and no rescaling: the number of support vectors and the error rate on test. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: maximum-margin-classifiers-9-answer
+#| echo: true
+fit_svm <- function(X, t, C, kernel = tcrossprod) {
+  N <- nrow(X)
+  K <- kernel(X, X)
+  a <- solve.QP(Dmat = outer(t, t) * K + diag(1e-8, N), dvec = rep(1, N),
+                Amat = cbind(t, diag(N), -diag(N)),
+                bvec = c(0, rep(0, N), rep(-C, N)), meq = 1)$solution
+  a[a < 1e-6 * C] <- 0
+  a[a > C * (1 - 1e-6)] <- C
+  M <- a > 0 & a < C
+  b <- mean(t[M] - K[M, ] %*% (a * t))
+  list(a = a, b = b, y = \(X_new) drop(kernel(X_new, X) %*% (a * t)) + b)
+}
+
+rbf <- function(gamma) {
+  \(A, B) exp(-gamma * (outer(rowSums(A^2), rowSums(B^2), "+") - 2 * tcrossprod(A, B)))
+}
+
+X <- as.matrix(select(train, x1, x2))
+X_test <- as.matrix(select(test, x1, x2))
+
+fit <- fit_svm(X, train$t, C = 1, kernel = rbf(1))
+e1071_fit <- svm(factor(t) ~ x1 + x2, data = train, kernel = "radial",
+                 gamma = 1, cost = 1, scale = FALSE)
+
+tibble(method = c("quadprog", "e1071"),
+       support_vectors = c(sum(fit$a > 0), e1071_fit$tot.nSV),
+       test_error = c(mean(sign(fit$y(X_test)) != test$t),
+                      mean(predict(e1071_fit, test) != test$t)))
+```
+
+###
+
+Both fits keep 42 support vectors and misclassify 8.7% of `test`. The Gaussian kernel's feature space has infinitely many dimensions, so $\mathbf{w}$ can never be written out, and the dual is what makes the fit possible: it needs only kernel values, one for each pair of points.
+
+### Exercise 10
+
+Keep the three functions. Replace the table with one that shows, for $\gamma$ = 0.1, 1, 10, and 100, all with $C = 1$, the number of support vectors and the error rate on `train` and on `test`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: maximum-margin-classifiers-10
+#| echo: false
+learnr2::question(
+  "Keep the three functions. Replace the table with one that shows, for gamma = 0.1, 1, 10, and 100, all with C = 1, the number of support vectors and the error rate on train and on test. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: maximum-margin-classifiers-10-answer
+#| echo: true
+fit_svm <- function(X, t, C, kernel = tcrossprod) {
+  N <- nrow(X)
+  K <- kernel(X, X)
+  a <- solve.QP(Dmat = outer(t, t) * K + diag(1e-8, N), dvec = rep(1, N),
+                Amat = cbind(t, diag(N), -diag(N)),
+                bvec = c(0, rep(0, N), rep(-C, N)), meq = 1)$solution
+  a[a < 1e-6 * C] <- 0
+  a[a > C * (1 - 1e-6)] <- C
+  M <- a > 0 & a < C
+  b <- mean(t[M] - K[M, ] %*% (a * t))
+  list(a = a, b = b, y = \(X_new) drop(kernel(X_new, X) %*% (a * t)) + b)
+}
+
+rbf <- function(gamma) {
+  \(A, B) exp(-gamma * (outer(rowSums(A^2), rowSums(B^2), "+") - 2 * tcrossprod(A, B)))
+}
+
+X <- as.matrix(select(train, x1, x2))
+X_test <- as.matrix(select(test, x1, x2))
+
+tibble(gamma = c(0.1, 1, 10, 100)) |>
+  mutate(fit = map(gamma, \(g) fit_svm(X, train$t, C = 1, kernel = rbf(g))),
+         support_vectors = map_int(fit, \(f) sum(f$a > 0)),
+         train_error = map_dbl(fit, \(f) mean(sign(f$y(X)) != train$t)),
+         test_error = map_dbl(fit, \(f) mean(sign(f$y(X_test)) != test$t))) |>
+  select(-fit)
+```
+
+###
+
+A larger $\gamma$ makes each kernel narrower, and at $\gamma = 100$ the machine classifies every training point correctly, keeps 99 of the 100 as support vectors, and misclassifies 28.6% of `test`. Losing sparsity and over-fitting arrive together here: a machine that needs nearly every point has memorized the training set.
+
+### Exercise 11
+
+Keep the three functions. Replace the table with a plot that has one panel for each of the four values of $\gamma$, with $C = 1$. Each panel draws the decision boundary $y(\mathbf{x}) = 0$, found by computing $y$ on a fine grid of inputs from -4 to 4 in each direction, over a scatter plot of `train` colored by class. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: maximum-margin-classifiers-11
+#| echo: false
+learnr2::question(
+  "Keep the three functions. Replace the table with a plot that has one panel for each of the four values of gamma, with C = 1. Each panel draws the decision boundary y(x) = 0, found by computing y on a fine grid of inputs from -4 to 4 in each direction, over a scatter plot of train colored by class. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: maximum-margin-classifiers-11-answer
+#| echo: true
+#| fig-alt: "Four scatterplots of the training points, x2 against x1, colored by class, one for each gamma of 0.1, 1, 10, and 100, each with the SVM's decision boundary drawn as a line. The boundary is a gentle curve at gamma 0.1, bends more at 1, encloses the class -1 points in a blob at 10, and breaks into small loops around single class -1 points at 100."
+fit_svm <- function(X, t, C, kernel = tcrossprod) {
+  N <- nrow(X)
+  K <- kernel(X, X)
+  a <- solve.QP(Dmat = outer(t, t) * K + diag(1e-8, N), dvec = rep(1, N),
+                Amat = cbind(t, diag(N), -diag(N)),
+                bvec = c(0, rep(0, N), rep(-C, N)), meq = 1)$solution
+  a[a < 1e-6 * C] <- 0
+  a[a > C * (1 - 1e-6)] <- C
+  M <- a > 0 & a < C
+  b <- mean(t[M] - K[M, ] %*% (a * t))
+  list(a = a, b = b, y = \(X_new) drop(kernel(X_new, X) %*% (a * t)) + b)
+}
+
+rbf <- function(gamma) {
+  \(A, B) exp(-gamma * (outer(rowSums(A^2), rowSums(B^2), "+") - 2 * tcrossprod(A, B)))
+}
+
+X <- as.matrix(select(train, x1, x2))
+
+grid <- expand_grid(x1 = seq(-4, 4, length.out = 200),
+                    x2 = seq(-4, 4, length.out = 200))
+
+fits <- tibble(gamma = c(0.1, 1, 10, 100)) |>
+  mutate(fit = map(gamma, \(g) fit_svm(X, train$t, C = 1, kernel = rbf(g))))
+
+surface <- fits |>
+  mutate(grid = map(fit, \(f) mutate(grid, y = f$y(as.matrix(grid))))) |>
+  select(gamma, grid) |>
+  unnest(grid)
+
+ggplot(surface, aes(x = x1, y = x2)) +
+  geom_contour(aes(z = y), breaks = 0) +
+  geom_point(data = train, aes(color = factor(t))) +
+  facet_wrap(~ gamma)
+```
+
+###
+
+At $\gamma = 100$ the class -1 region shrinks to small islands around its own training points. Far from every training point all the kernels vanish and $y(\mathbf{x})$ falls to $b$, which is slightly positive here, so the empty corners of the grid all go to class 1.
+
+### Exercise 12
+
+Improve the plot. Circle each panel's support vectors, label each panel with its value of $\gamma$, and give the plot a minimal theme. Add a title, axis labels, a legend title, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: maximum-margin-classifiers-12
+#| echo: false
+learnr2::question(
+  "Improve the plot. Circle each panel's support vectors, label each panel with its value of gamma, and give the plot a minimal theme. Add a title, axis labels, a legend title, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: maximum-margin-classifiers-12-answer
+#| echo: true
+#| fig-alt: "Four scatterplots of the training points, colored by class, one for each gamma of 0.1, 1, 10, and 100, with the SVM decision boundary drawn and the support vectors circled. As gamma rises from 0.1 to 100, the boundary closes around single points, support vectors grow from 31 to 99, and test error rises from 7.7% to 28.6%."
+fit_svm <- function(X, t, C, kernel = tcrossprod) {
+  N <- nrow(X)
+  K <- kernel(X, X)
+  a <- solve.QP(Dmat = outer(t, t) * K + diag(1e-8, N), dvec = rep(1, N),
+                Amat = cbind(t, diag(N), -diag(N)),
+                bvec = c(0, rep(0, N), rep(-C, N)), meq = 1)$solution
+  a[a < 1e-6 * C] <- 0
+  a[a > C * (1 - 1e-6)] <- C
+  M <- a > 0 & a < C
+  b <- mean(t[M] - K[M, ] %*% (a * t))
+  list(a = a, b = b, y = \(X_new) drop(kernel(X_new, X) %*% (a * t)) + b)
+}
+
+rbf <- function(gamma) {
+  \(A, B) exp(-gamma * (outer(rowSums(A^2), rowSums(B^2), "+") - 2 * tcrossprod(A, B)))
+}
+
+X <- as.matrix(select(train, x1, x2))
+
+grid <- expand_grid(x1 = seq(-4, 4, length.out = 200),
+                    x2 = seq(-4, 4, length.out = 200))
+
+fits <- tibble(gamma = c(0.1, 1, 10, 100)) |>
+  mutate(fit = map(gamma, \(g) fit_svm(X, train$t, C = 1, kernel = rbf(g))))
+
+surface <- fits |>
+  mutate(grid = map(fit, \(f) mutate(grid, y = f$y(as.matrix(grid))))) |>
+  select(gamma, grid) |>
+  unnest(grid)
+
+support <- fits |>
+  mutate(points = map(fit, \(f) filter(train, f$a > 0))) |>
+  select(gamma, points) |>
+  unnest(points)
+
+ggplot(surface, aes(x = x1, y = x2)) +
+  geom_contour(aes(z = y), breaks = 0, color = "black") +
+  geom_point(data = train, aes(color = factor(t))) +
+  geom_point(data = support, shape = 1, size = 3) +
+  facet_wrap(~ gamma, labeller = label_both) +
+  theme_minimal() +
+  labs(
+    title = "Gaussian-Kernel SVM Decision Boundaries, by Kernel Width",
+    subtitle = "As gamma rises from 0.1 to 100, the boundary closes around single points,\nsupport vectors (circled) grow from 31 to 99, and test error from 7.7% to 28.6%",
+    x = "x1",
+    y = "x2",
+    color = "Class",
+    caption = "Source: simulated two-class data, 100 training points, seed 1"
+  )
+```
+
+###
+
+In practice $C$ and $\gamma$ are chosen by cross-validation, which means many training runs. The book's $\nu$-SVM replaces $C$ with $\nu$, which sets a floor on the share of points that are support vectors and a ceiling on the share that violate the margin, so it is easier to pick by hand.
+
+### Exercise 13
+
+Commit `analysis.qmd` with the message below, and push.
+
+```default
+Fit support vector machines through the dual
+```
+
+In the bash Terminal, run `git log --oneline -3`. CP/CR.
+
+```{r}
+#| label: maximum-margin-classifiers-13
+#| echo: false
+learnr2::question(
+  "Commit analysis.qmd with the message below, and push. Fit support vector machines through the dual In the bash Terminal, run git log --oneline -3. CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+4f2b9d1 (HEAD -> main, origin/main) Fit support vector machines through the dual
+a81c3e7 Create analysis.qmd
+6d0e5b2 Initial commit
+```
+
+###
+
+An SVM returns a decision, not a probability. Platt's fix, the book's (7.43), fits $p(t = 1 \mid \mathbf{x}) = \sigma(A\,y(\mathbf{x}) + B)$ on data held out from training, but nothing in SVM training makes $y(\mathbf{x})$ behave like log-odds, so the probabilities can be poor.
+
+## Relevance vector machines
+
+The relevance vector machine (RVM) predicts with the same kind of sum, a weighted sum of kernels centered on the training points, but fits it with Bayesian methods. You will build one for the noisy sine curve of Chapter 1 and set it against SVM regression.
+
+### Exercise 1
+
+Start a new chunk with the function `make_data()` from the Introduction tutorial: it takes `N` and returns a tibble with `x`, `N` values spaced evenly from 0 to 1, and `t`, $\sin(2\pi x)$ plus Gaussian noise with standard deviation 0.3. Set the seed to 1 and use it to make `sine_train`, with 50 points, and `sine_test`, with 1,000 points. Print `sine_train`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: relevance-vector-machines-1
+#| echo: false
+learnr2::question(
+  "Start a new chunk with the function make_data() from the Introduction tutorial: it takes N and returns a tibble with x, N values spaced evenly from 0 to 1, and t, sin(2 pi x) plus Gaussian noise with standard deviation 0.3. Set the seed to 1 and use it to make sine_train, with 50 points, and sine_test, with 1,000 points. Print sine_train. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: relevance-vector-machines-1-answer
+#| echo: true
+make_data <- function(N) {
+  tibble(x = seq(0, 1, length.out = N),
+         t = sin(2 * pi * x) + rnorm(N, sd = 0.3))
+}
+
+set.seed(1)
+sine_train <- make_data(50)
+sine_test <- make_data(1000)
+
+sine_train
+```
+
+###
+
+The book compares the two machines on these sinusoidal data in its Figures 7.8 and 7.9. With noise of standard deviation 0.3, no model can expect a test RMS error much below 0.3.
+
+### Exercise 2
+
+Add a new chunk with a function, `phi()`, that takes a vector of inputs and returns the design matrix of the model $y(x) = \sum_n w_n k(x, x_n) + b$ (the book's (7.78)). Its first column is all ones, for the bias $b$, and it has one more column for each of the 50 points of `sine_train`, holding the Gaussian kernel $\exp(-10(x - x_n)^2)$. Below the function, make `Phi`, the design matrix for `sine_train`, and print its dimensions and its first five rows and columns. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: relevance-vector-machines-2
+#| echo: false
+learnr2::question(
+  "Add a new chunk with a function, phi(), that takes a vector of inputs and returns the design matrix of the model y(x) = sum_n w_n k(x, x_n) + b (the book's (7.78)). Its first column is all ones, for the bias b, and it has one more column for each of the 50 points of sine_train, holding the Gaussian kernel exp(-10 (x - x_n)^2). Below the function, make Phi, the design matrix for sine_train, and print its dimensions and its first five rows and columns. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: relevance-vector-machines-2-answer
+#| echo: true
+phi <- function(x) cbind(1, exp(-10 * outer(x, sine_train$x, "-")^2))
+
+Phi <- phi(sine_train$x)
+
+dim(Phi)
+Phi[1:5, 1:5]
+```
+
+###
+
+`Phi` has 51 columns, a weight for each training point plus the bias, so the model starts with more parameters than data. Each kernel has width $\sigma = 1/\sqrt{20} = 0.22$, so neighbors 0.02 apart overlap almost completely, at 0.996.
+
+### Exercise 3
+
+Each weight $w_i$ gets its own Gaussian prior, with precision $\alpha_i$ (the book's (7.80)), and the noise has precision $\beta$. Given these, the posterior over $\mathbf{w}$ has covariance $\boldsymbol{\Sigma} = (\mathbf{A} + \beta\boldsymbol{\Phi}^T\boldsymbol{\Phi})^{-1}$ and mean $\mathbf{m} = \beta\boldsymbol{\Sigma}\boldsymbol{\Phi}^T\mathbf{t}$, where $\mathbf{A}$ is the diagonal matrix of the $\alpha_i$ (the book's (7.82) and (7.83)).
+
+Keep `phi()` and `Phi`. Replace the printed output with code that starts from $\alpha_i = 1$ for every weight and $\beta = 1/\text{var}(\mathbf{t})$, computes $\boldsymbol{\Sigma}$ and $\mathbf{m}$, and makes one round of updates: $\gamma_i = 1 - \alpha_i\Sigma_{ii}$, $\alpha_i^{\text{new}} = \gamma_i/m_i^2$, and $(\beta^{\text{new}})^{-1} = \|\mathbf{t} - \boldsymbol{\Phi}\mathbf{m}\|^2/(N - \sum_i\gamma_i)$ (the book's (7.87) to (7.89)). Show $\sum_i \gamma_i$, the smallest and largest new $\alpha_i$, and the new noise standard deviation, $(\beta^{\text{new}})^{-1/2}$. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: relevance-vector-machines-3
+#| echo: false
+learnr2::question(
+  "Each weight w_i gets its own Gaussian prior, with precision alpha_i (the book's (7.80)), and the noise has precision beta. Given these, the posterior over w has covariance Sigma = (A + beta Phi^T Phi)^-1 and mean m = beta Sigma Phi^T t, where A is the diagonal matrix of the alpha_i (the book's (7.82) and (7.83)). Keep phi() and Phi. Replace the printed output with code that starts from alpha_i = 1 for every weight and beta = 1/var(t), computes Sigma and m, and makes one round of updates: gamma_i = 1 - alpha_i Sigma_ii, alpha_i new = gamma_i / m_i^2, and 1/beta new = ||t - Phi m||^2 / (N - sum_i gamma_i) (the book's (7.87) to (7.89)). Show sum_i gamma_i, the smallest and largest new alpha_i, and the new noise standard deviation, beta new^(-1/2). Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: relevance-vector-machines-3-answer
+#| echo: true
+phi <- function(x) cbind(1, exp(-10 * outer(x, sine_train$x, "-")^2))
+
+Phi <- phi(sine_train$x)
+
+alpha <- rep(1, ncol(Phi))
+beta <- 1 / var(sine_train$t)
+Sigma <- solve(diag(alpha) + beta * crossprod(Phi))
+m <- drop(beta * Sigma %*% crossprod(Phi, sine_train$t))
+
+gamma <- 1 - alpha * diag(Sigma)
+alpha_new <- gamma / m^2
+beta_new <- (nrow(Phi) - sum(gamma)) / sum((sine_train$t - Phi %*% m)^2)
+
+tibble(sum_gamma = sum(gamma), min_alpha = min(alpha_new),
+       max_alpha = max(alpha_new), noise_sd = 1 / sqrt(beta_new))
+```
+
+###
+
+Each $\gamma_i$ runs from 0, for a weight held in place by its prior, to 1, for a weight the data pin down, so the total, 4.59, counts the effective number of parameters among the 51. A weight with a small $\gamma_i$ and a small mean gets a large new $\alpha_i$, as large as 13,593 after one round, and a large $\alpha_i$ squeezes that weight's prior toward zero.
+
+### Exercise 4
+
+Replace the code below `phi()` with a function, `fit_rvm()`, that takes a design matrix, the targets, and a number of iterations, and repeats that round of updates, computing $\boldsymbol{\Sigma}$ and $\mathbf{m}$ afresh each time. When an $\alpha_i$ passes $10^9$, drop its column for good, since its weight is then zero. Have it return the indices of the columns it keeps, $\boldsymbol{\alpha}$, $\beta$, and the final $\boldsymbol{\Sigma}$ and $\mathbf{m}$. Below the function, make `Phi` again and show the number of columns kept and the noise standard deviation after 1, 10, 50, 100, 200, and 500 iterations. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: relevance-vector-machines-4
+#| echo: false
+learnr2::question(
+  "Replace the code below phi() with a function, fit_rvm(), that takes a design matrix, the targets, and a number of iterations, and repeats that round of updates, computing Sigma and m afresh each time. When an alpha_i passes 10^9, drop its column for good, since its weight is then zero. Have it return the indices of the columns it keeps, alpha, beta, and the final Sigma and m. Below the function, make Phi again and show the number of columns kept and the noise standard deviation after 1, 10, 50, 100, 200, and 500 iterations. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: relevance-vector-machines-4-answer
+#| echo: true
+phi <- function(x) cbind(1, exp(-10 * outer(x, sine_train$x, "-")^2))
+
+fit_rvm <- function(Phi, t, iterations) {
+  alpha <- rep(1, ncol(Phi))
+  beta <- 1 / var(t)
+  keep <- seq_len(ncol(Phi))
+  for (i in seq_len(iterations)) {
+    P <- Phi[, keep, drop = FALSE]
+    Sigma <- solve(diag(alpha[keep], length(keep)) + beta * crossprod(P))
+    m <- drop(beta * Sigma %*% crossprod(P, t))
+    gamma <- 1 - alpha[keep] * diag(Sigma)
+    alpha[keep] <- gamma / m^2
+    beta <- (length(t) - sum(gamma)) / sum((t - P %*% m)^2)
+    keep <- keep[alpha[keep] < 1e9]
+  }
+  P <- Phi[, keep, drop = FALSE]
+  Sigma <- solve(diag(alpha[keep], length(keep)) + beta * crossprod(P))
+  list(keep = keep, alpha = alpha, beta = beta, Sigma = Sigma,
+       m = drop(beta * Sigma %*% crossprod(P, t)))
+}
+
+Phi <- phi(sine_train$x)
+
+tibble(iterations = c(1, 10, 50, 100, 200, 500)) |>
+  mutate(fit = map(iterations, \(n) fit_rvm(Phi, sine_train$t, n)),
+         columns_kept = map_int(fit, \(f) length(f$keep)),
+         noise_sd = map_dbl(fit, \(f) 1 / sqrt(f$beta))) |>
+  select(-fit)
+```
+
+###
+
+The model sheds columns fast, from 51 to 31 after 10 iterations and to 4 by 200, while the noise estimate settles at 0.263. A weight whose $\alpha_i$ grows without limit ends up with a posterior whose mean and variance are both zero, so its kernel leaves the model, a process the book calls *automatic relevance determination*.
+
+### Exercise 5
+
+Keep `phi()` and `fit_rvm()`. Replace the table with code that fits the model with 500 iterations, saved as `fit`, and shows each kept column: the `x` of its training point (missing for the bias), its weight $m_i$, and its $\alpha_i$. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: relevance-vector-machines-5
+#| echo: false
+learnr2::question(
+  "Keep phi() and fit_rvm(). Replace the table with code that fits the model with 500 iterations, saved as fit, and shows each kept column: the x of its training point (missing for the bias), its weight m_i, and its alpha_i. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: relevance-vector-machines-5-answer
+#| echo: true
+phi <- function(x) cbind(1, exp(-10 * outer(x, sine_train$x, "-")^2))
+
+fit_rvm <- function(Phi, t, iterations) {
+  alpha <- rep(1, ncol(Phi))
+  beta <- 1 / var(t)
+  keep <- seq_len(ncol(Phi))
+  for (i in seq_len(iterations)) {
+    P <- Phi[, keep, drop = FALSE]
+    Sigma <- solve(diag(alpha[keep], length(keep)) + beta * crossprod(P))
+    m <- drop(beta * Sigma %*% crossprod(P, t))
+    gamma <- 1 - alpha[keep] * diag(Sigma)
+    alpha[keep] <- gamma / m^2
+    beta <- (length(t) - sum(gamma)) / sum((t - P %*% m)^2)
+    keep <- keep[alpha[keep] < 1e9]
+  }
+  P <- Phi[, keep, drop = FALSE]
+  Sigma <- solve(diag(alpha[keep], length(keep)) + beta * crossprod(P))
+  list(keep = keep, alpha = alpha, beta = beta, Sigma = Sigma,
+       m = drop(beta * Sigma %*% crossprod(P, t)))
+}
+
+Phi <- phi(sine_train$x)
+fit <- fit_rvm(Phi, sine_train$t, 500)
+
+tibble(x = c(NA, sine_train$x)[fit$keep],
+       weight = fit$m,
+       alpha = fit$alpha[fit$keep])
+```
+
+###
+
+Four of the 51 columns survive, the kernels at $x$ = 0, 0.286, 0.694, and 1, and even the bias is pruned. These inputs are the *relevance vectors*: two near the sine's peak and trough, with weights 1.55 and -1.43, and one at each end of the range.
+
+### Exercise 6
+
+Keep `phi()`, `fit_rvm()`, and `fit`. Replace the table with an RVM fitted to `sine_train` by **kernlab**, using its Gaussian kernel at the same width. **kernlab** calls that kernel's parameter `sigma`, but it multiplies $(x - x')^2$ in the exponent, as our 10 does. Print the fit, and then the `x` values of its relevance vectors. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: relevance-vector-machines-6
+#| echo: false
+learnr2::question(
+  "Keep phi(), fit_rvm(), and fit. Replace the table with an RVM fitted to sine_train by kernlab, using its Gaussian kernel at the same width. kernlab calls that kernel's parameter sigma, but it multiplies (x - x')^2 in the exponent, as our 10 does. Print the fit, and then the x values of its relevance vectors. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: relevance-vector-machines-6-answer
+#| echo: true
+phi <- function(x) cbind(1, exp(-10 * outer(x, sine_train$x, "-")^2))
+
+fit_rvm <- function(Phi, t, iterations) {
+  alpha <- rep(1, ncol(Phi))
+  beta <- 1 / var(t)
+  keep <- seq_len(ncol(Phi))
+  for (i in seq_len(iterations)) {
+    P <- Phi[, keep, drop = FALSE]
+    Sigma <- solve(diag(alpha[keep], length(keep)) + beta * crossprod(P))
+    m <- drop(beta * Sigma %*% crossprod(P, t))
+    gamma <- 1 - alpha[keep] * diag(Sigma)
+    alpha[keep] <- gamma / m^2
+    beta <- (length(t) - sum(gamma)) / sum((t - P %*% m)^2)
+    keep <- keep[alpha[keep] < 1e9]
+  }
+  P <- Phi[, keep, drop = FALSE]
+  Sigma <- solve(diag(alpha[keep], length(keep)) + beta * crossprod(P))
+  list(keep = keep, alpha = alpha, beta = beta, Sigma = Sigma,
+       m = drop(beta * Sigma %*% crossprod(P, t)))
+}
+
+Phi <- phi(sine_train$x)
+fit <- fit_rvm(Phi, sine_train$t, 500)
+
+kernlab_fit <- rvm(sine_train$x, sine_train$t, kernel = "rbfdot",
+                   kpar = list(sigma = 10))
+
+kernlab_fit
+sine_train$x[RVindex(kernlab_fit)]
+```
+
+###
+
+**kernlab** also keeps 4 relevance vectors, at 0, 0.245, 0.735, and 1, and puts the noise variance at 0.0678, against our $0.263^2 = 0.0693$. It starts from other values and stops by its own rule, and since the evidence is not a convex function of the $\alpha_i$, the two fits settle on nearby but different points.
+
+### Exercise 7
+
+The book explains the pruning by pulling one $\alpha_i$ out of the evidence. The *sparsity* $s_i$ measures how much column $\boldsymbol{\varphi}_i$ of $\boldsymbol{\Phi}$ overlaps the others, and the *quality* $q_i$ measures how well it lines up with what the others leave unexplained. The evidence is largest at $\alpha_i = \infty$ when $q_i^2 < s_i$, and at $\alpha_i = s_i^2/(q_i^2 - s_i)$ otherwise (the book's (7.101)).
+
+Keep `phi()`, `fit_rvm()`, and `fit`. Replace the **kernlab** code with code that computes $\mathbf{C} = \beta^{-1}\mathbf{I} + \sum_{i\ \text{kept}} \alpha_i^{-1}\boldsymbol{\varphi}_i\boldsymbol{\varphi}_i^T$ (the book's (7.86)) and, for all 51 columns, $S_i = \boldsymbol{\varphi}_i^T\mathbf{C}^{-1}\boldsymbol{\varphi}_i$ and $Q_i = \boldsymbol{\varphi}_i^T\mathbf{C}^{-1}\mathbf{t}$ (the book's (7.102) and (7.103)). For a dropped column, $s_i = S_i$ and $q_i = Q_i$, and for a kept one, $s_i = \alpha_i S_i/(\alpha_i - S_i)$ and $q_i = \alpha_i Q_i/(\alpha_i - S_i)$ (the book's (7.104) and (7.105)). Count the columns by whether they were kept and whether $q_i^2 > s_i$. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: relevance-vector-machines-7
+#| echo: false
+learnr2::question(
+  "The book explains the pruning by pulling one alpha_i out of the evidence. The sparsity s_i measures how much column phi_i of Phi overlaps the others, and the quality q_i measures how well it lines up with what the others leave unexplained. The evidence is largest at alpha_i = infinity when q_i^2 < s_i, and at alpha_i = s_i^2 / (q_i^2 - s_i) otherwise (the book's (7.101)). Keep phi(), fit_rvm(), and fit. Replace the kernlab code with code that computes C = (1/beta) I + sum over kept i of (1/alpha_i) phi_i phi_i^T (the book's (7.86)) and, for all 51 columns, S_i = phi_i^T C^-1 phi_i and Q_i = phi_i^T C^-1 t (the book's (7.102) and (7.103)). For a dropped column, s_i = S_i and q_i = Q_i, and for a kept one, s_i = alpha_i S_i / (alpha_i - S_i) and q_i = alpha_i Q_i / (alpha_i - S_i) (the book's (7.104) and (7.105)). Count the columns by whether they were kept and whether q_i^2 > s_i. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: relevance-vector-machines-7-answer
+#| echo: true
+phi <- function(x) cbind(1, exp(-10 * outer(x, sine_train$x, "-")^2))
+
+fit_rvm <- function(Phi, t, iterations) {
+  alpha <- rep(1, ncol(Phi))
+  beta <- 1 / var(t)
+  keep <- seq_len(ncol(Phi))
+  for (i in seq_len(iterations)) {
+    P <- Phi[, keep, drop = FALSE]
+    Sigma <- solve(diag(alpha[keep], length(keep)) + beta * crossprod(P))
+    m <- drop(beta * Sigma %*% crossprod(P, t))
+    gamma <- 1 - alpha[keep] * diag(Sigma)
+    alpha[keep] <- gamma / m^2
+    beta <- (length(t) - sum(gamma)) / sum((t - P %*% m)^2)
+    keep <- keep[alpha[keep] < 1e9]
+  }
+  P <- Phi[, keep, drop = FALSE]
+  Sigma <- solve(diag(alpha[keep], length(keep)) + beta * crossprod(P))
+  list(keep = keep, alpha = alpha, beta = beta, Sigma = Sigma,
+       m = drop(beta * Sigma %*% crossprod(P, t)))
+}
+
+Phi <- phi(sine_train$x)
+fit <- fit_rvm(Phi, sine_train$t, 500)
+
+P <- Phi[, fit$keep]
+C_inv <- solve(diag(1 / fit$beta, nrow(Phi)) +
+                 P %*% diag(1 / fit$alpha[fit$keep]) %*% t(P))
+
+tibble(kept = seq_len(ncol(Phi)) %in% fit$keep,
+       alpha = fit$alpha,
+       S = colSums(Phi * (C_inv %*% Phi)),
+       Q = drop(crossprod(Phi, C_inv %*% sine_train$t))) |>
+  mutate(s = if_else(kept, alpha * S / (alpha - S), S),
+         q = if_else(kept, alpha * Q / (alpha - S), Q)) |>
+  count(kept, q2_exceeds_s = q^2 > s)
+```
+
+###
+
+The split is exact: all 4 kept columns have $q_i^2 > s_i$, and none of the 47 dropped ones does, the closest reaching $q_i^2/s_i = 0.862$. For the kept columns, $s_i^2/(q_i^2 - s_i)$ gives back each fitted $\alpha_i$, such as 0.414 at $x = 0.286$, so the loop has found the maximum that (7.101) describes.
+
+### Exercise 8
+
+For a new input $x$, the RVM predicts a Gaussian with mean $\mathbf{m}^T\boldsymbol{\phi}(x)$ and variance $\sigma^2(x) = \beta^{-1} + \boldsymbol{\phi}(x)^T\boldsymbol{\Sigma}\boldsymbol{\phi}(x)$ (the book's (7.90) and (7.91)), using only the kept columns.
+
+Keep `phi()`, `fit_rvm()`, and `fit`. Replace the rest with a plot of the predictive mean for $x$ from -0.5 to 1.5, with a band of one standard deviation $\sigma(x)$ on each side, over the points of `sine_train`, with the relevance vectors circled. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: relevance-vector-machines-8
+#| echo: false
+learnr2::question(
+  "For a new input x, the RVM predicts a Gaussian with mean m^T phi(x) and variance sigma^2(x) = 1/beta + phi(x)^T Sigma phi(x) (the book's (7.90) and (7.91)), using only the kept columns. Keep phi(), fit_rvm(), and fit. Replace the rest with a plot of the predictive mean for x from -0.5 to 1.5, with a band of one standard deviation sigma(x) on each side, over the points of sine_train, with the relevance vectors circled. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: relevance-vector-machines-8-answer
+#| echo: true
+#| fig-alt: "Line chart of the RVM's predictive mean for x from -0.5 to 1.5, with a shaded band one standard deviation wide on each side, over the 50 training points. The mean follows one cycle of a sine wave between 0 and 1 and drifts back toward zero outside it, and four points, at x = 0, about 0.29, about 0.69, and 1, are circled."
+phi <- function(x) cbind(1, exp(-10 * outer(x, sine_train$x, "-")^2))
+
+fit_rvm <- function(Phi, t, iterations) {
+  alpha <- rep(1, ncol(Phi))
+  beta <- 1 / var(t)
+  keep <- seq_len(ncol(Phi))
+  for (i in seq_len(iterations)) {
+    P <- Phi[, keep, drop = FALSE]
+    Sigma <- solve(diag(alpha[keep], length(keep)) + beta * crossprod(P))
+    m <- drop(beta * Sigma %*% crossprod(P, t))
+    gamma <- 1 - alpha[keep] * diag(Sigma)
+    alpha[keep] <- gamma / m^2
+    beta <- (length(t) - sum(gamma)) / sum((t - P %*% m)^2)
+    keep <- keep[alpha[keep] < 1e9]
+  }
+  P <- Phi[, keep, drop = FALSE]
+  Sigma <- solve(diag(alpha[keep], length(keep)) + beta * crossprod(P))
+  list(keep = keep, alpha = alpha, beta = beta, Sigma = Sigma,
+       m = drop(beta * Sigma %*% crossprod(P, t)))
+}
+
+fit <- fit_rvm(phi(sine_train$x), sine_train$t, 500)
+
+tibble(x = seq(-0.5, 1.5, length.out = 401)) |>
+  mutate(P = phi(x)[, fit$keep],
+         mean = drop(P %*% fit$m),
+         sd = sqrt(1 / fit$beta + rowSums((P %*% fit$Sigma) * P))) |>
+  ggplot(aes(x = x)) +
+  geom_ribbon(aes(ymin = mean - sd, ymax = mean + sd), alpha = 0.3) +
+  geom_line(aes(y = mean)) +
+  geom_point(data = sine_train, aes(y = t)) +
+  geom_point(data = sine_train[fit$keep - 1, ], aes(y = t),
+             shape = 1, size = 4)
+```
+
+###
+
+Inside the data the band's half-width runs from 0.270 to 0.283, while at $x = -0.5$ and $x = 1.5$ the mean has drifted back toward 0 and the half-width has shrunk to 0.263, the noise alone. Far from the data every kernel vanishes, so the RVM grows *more* sure of itself where it knows least, a flaw that the book notes Gaussian process regression does not share.
+
+### Exercise 9
+
+SVM regression ignores any error smaller than $\epsilon$ and charges larger ones in proportion to the excess (the book's (7.51)), so only points on or outside a tube of half-width $\epsilon$ around the curve become support vectors.
+
+Keep `phi()`, `fit_rvm()`, and `fit`. Add a function, `rms()`, that returns the RMS error of a set of predictions against their targets. Replace the plot with a table comparing the RVM with an $\epsilon$-insensitive SVM regression from **e1071**, fitted to `sine_train` with the same Gaussian kernel ($\gamma = 10$), $C = 1$, $\epsilon = 0.2$, and no rescaling. For each model, show the number of vectors it keeps and its RMS error on `sine_test`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: relevance-vector-machines-9
+#| echo: false
+learnr2::question(
+  "SVM regression ignores any error smaller than epsilon and charges larger ones in proportion to the excess (the book's (7.51)), so only points on or outside a tube of half-width epsilon around the curve become support vectors. Keep phi(), fit_rvm(), and fit. Add a function, rms(), that returns the RMS error of a set of predictions against their targets. Replace the plot with a table comparing the RVM with an epsilon-insensitive SVM regression from e1071, fitted to sine_train with the same Gaussian kernel (gamma = 10), C = 1, epsilon = 0.2, and no rescaling. For each model, show the number of vectors it keeps and its RMS error on sine_test. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: relevance-vector-machines-9-answer
+#| echo: true
+phi <- function(x) cbind(1, exp(-10 * outer(x, sine_train$x, "-")^2))
+
+fit_rvm <- function(Phi, t, iterations) {
+  alpha <- rep(1, ncol(Phi))
+  beta <- 1 / var(t)
+  keep <- seq_len(ncol(Phi))
+  for (i in seq_len(iterations)) {
+    P <- Phi[, keep, drop = FALSE]
+    Sigma <- solve(diag(alpha[keep], length(keep)) + beta * crossprod(P))
+    m <- drop(beta * Sigma %*% crossprod(P, t))
+    gamma <- 1 - alpha[keep] * diag(Sigma)
+    alpha[keep] <- gamma / m^2
+    beta <- (length(t) - sum(gamma)) / sum((t - P %*% m)^2)
+    keep <- keep[alpha[keep] < 1e9]
+  }
+  P <- Phi[, keep, drop = FALSE]
+  Sigma <- solve(diag(alpha[keep], length(keep)) + beta * crossprod(P))
+  list(keep = keep, alpha = alpha, beta = beta, Sigma = Sigma,
+       m = drop(beta * Sigma %*% crossprod(P, t)))
+}
+
+rms <- function(prediction, t) sqrt(mean((prediction - t)^2))
+
+fit <- fit_rvm(phi(sine_train$x), sine_train$t, 500)
+
+svm_fit <- svm(t ~ x, data = sine_train, type = "eps-regression",
+               kernel = "radial", gamma = 10, cost = 1, epsilon = 0.2,
+               scale = FALSE)
+
+tibble(model = c("RVM", "SVM"),
+       vectors = c(length(fit$keep), svm_fit$tot.nSV),
+       test_rms = c(rms(phi(sine_test$x)[, fit$keep] %*% fit$m, sine_test$t),
+                    rms(predict(svm_fit, sine_test), sine_test$t)))
+```
+
+###
+
+The SVM needs 23 support vectors to match the RVM's test error of 0.317 with 4 relevance vectors, close to the 0.312 that the true curve itself scores on `sine_test`. The book reports the same pattern across many problems: RVMs about a tenth the size of the matching SVMs, with little or no loss in accuracy.
+
+### Exercise 10
+
+Keep the three functions and `fit`. Replace the table with one that shows, for SVMs with $\epsilon$ = 0.05, 0.1, 0.2, 0.3, 0.4, and 0.5, the number of support vectors and the RMS error on `sine_test`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: relevance-vector-machines-10
+#| echo: false
+learnr2::question(
+  "Keep the three functions and fit. Replace the table with one that shows, for SVMs with epsilon = 0.05, 0.1, 0.2, 0.3, 0.4, and 0.5, the number of support vectors and the RMS error on sine_test. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: relevance-vector-machines-10-answer
+#| echo: true
+phi <- function(x) cbind(1, exp(-10 * outer(x, sine_train$x, "-")^2))
+
+fit_rvm <- function(Phi, t, iterations) {
+  alpha <- rep(1, ncol(Phi))
+  beta <- 1 / var(t)
+  keep <- seq_len(ncol(Phi))
+  for (i in seq_len(iterations)) {
+    P <- Phi[, keep, drop = FALSE]
+    Sigma <- solve(diag(alpha[keep], length(keep)) + beta * crossprod(P))
+    m <- drop(beta * Sigma %*% crossprod(P, t))
+    gamma <- 1 - alpha[keep] * diag(Sigma)
+    alpha[keep] <- gamma / m^2
+    beta <- (length(t) - sum(gamma)) / sum((t - P %*% m)^2)
+    keep <- keep[alpha[keep] < 1e9]
+  }
+  P <- Phi[, keep, drop = FALSE]
+  Sigma <- solve(diag(alpha[keep], length(keep)) + beta * crossprod(P))
+  list(keep = keep, alpha = alpha, beta = beta, Sigma = Sigma,
+       m = drop(beta * Sigma %*% crossprod(P, t)))
+}
+
+rms <- function(prediction, t) sqrt(mean((prediction - t)^2))
+
+fit <- fit_rvm(phi(sine_train$x), sine_train$t, 500)
+
+tibble(epsilon = c(0.05, 0.1, 0.2, 0.3, 0.4, 0.5)) |>
+  mutate(svm_fit = map(epsilon, \(e) svm(t ~ x, data = sine_train,
+                                         type = "eps-regression",
+                                         kernel = "radial", gamma = 10,
+                                         cost = 1, epsilon = e,
+                                         scale = FALSE)),
+         support_vectors = map_int(svm_fit, \(f) f$tot.nSV),
+         test_rms = map_dbl(svm_fit, \(f) rms(predict(f, sine_test), sine_test$t))) |>
+  select(-svm_fit)
+```
+
+###
+
+A wider tube buys sparsity, from 46 support vectors at $\epsilon = 0.05$ down to 6 at 0.5, but beyond 0.3 the test error climbs, to 0.343 at $\epsilon = 0.5$. The SVM's $\epsilon$ and $C$ have to be tuned, usually by cross-validation, while the RVM set its own $\alpha_i$ and $\beta$ in a single run.
+
+### Exercise 11
+
+Keep the three functions and `fit`. Replace the table with a plot with two panels, one for the RVM and one for the SVM with $\epsilon = 0.2$. Each panel shows the points of `sine_train`, the model's fitted curve for $x$ from 0 to 1, and its relevance or support vectors circled. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: relevance-vector-machines-11
+#| echo: false
+learnr2::question(
+  "Keep the three functions and fit. Replace the table with a plot with two panels, one for the RVM and one for the SVM with epsilon = 0.2. Each panel shows the points of sine_train, the model's fitted curve for x from 0 to 1, and its relevance or support vectors circled. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: relevance-vector-machines-11-answer
+#| echo: true
+#| fig-alt: "Two panels, RVM and SVM, each showing the 50 training points as grey dots with a fitted sine-shaped curve. The RVM panel circles 4 points, at the two ends and near the peak and trough, while the SVM panel circles 23 points spread along the whole curve."
+phi <- function(x) cbind(1, exp(-10 * outer(x, sine_train$x, "-")^2))
+
+fit_rvm <- function(Phi, t, iterations) {
+  alpha <- rep(1, ncol(Phi))
+  beta <- 1 / var(t)
+  keep <- seq_len(ncol(Phi))
+  for (i in seq_len(iterations)) {
+    P <- Phi[, keep, drop = FALSE]
+    Sigma <- solve(diag(alpha[keep], length(keep)) + beta * crossprod(P))
+    m <- drop(beta * Sigma %*% crossprod(P, t))
+    gamma <- 1 - alpha[keep] * diag(Sigma)
+    alpha[keep] <- gamma / m^2
+    beta <- (length(t) - sum(gamma)) / sum((t - P %*% m)^2)
+    keep <- keep[alpha[keep] < 1e9]
+  }
+  P <- Phi[, keep, drop = FALSE]
+  Sigma <- solve(diag(alpha[keep], length(keep)) + beta * crossprod(P))
+  list(keep = keep, alpha = alpha, beta = beta, Sigma = Sigma,
+       m = drop(beta * Sigma %*% crossprod(P, t)))
+}
+
+rms <- function(prediction, t) sqrt(mean((prediction - t)^2))
+
+fit <- fit_rvm(phi(sine_train$x), sine_train$t, 500)
+
+svm_fit <- svm(t ~ x, data = sine_train, type = "eps-regression",
+               kernel = "radial", gamma = 10, cost = 1, epsilon = 0.2,
+               scale = FALSE)
+
+grid <- tibble(x = seq(0, 1, length.out = 201))
+
+curves <- bind_rows(
+  RVM = mutate(grid, y = drop(phi(x)[, fit$keep] %*% fit$m)),
+  SVM = mutate(grid, y = predict(svm_fit, grid)),
+  .id = "model"
+)
+
+vectors <- bind_rows(
+  RVM = sine_train[fit$keep - 1, ],
+  SVM = sine_train[svm_fit$index, ],
+  .id = "model"
+)
+
+ggplot(curves, aes(x = x)) +
+  geom_point(data = sine_train, aes(y = t), color = "grey50") +
+  geom_line(aes(y = y)) +
+  geom_point(data = vectors, aes(y = t), shape = 1, size = 4) +
+  facet_wrap(~ model)
+```
+
+###
+
+The two curves nearly coincide, but their vectors differ in kind. The SVM's sit wherever noise pushed a point to the edge of the tube or beyond it, while the RVM's are few and far apart, closer to prototypes of the curve's shape than to its hard cases.
+
+### Exercise 12
+
+Improve the plot. Add to the RVM panel a band of one predictive standard deviation on each side of its curve, and to the SVM panel its $\epsilon$-tube, give the plot a minimal theme, and add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: relevance-vector-machines-12
+#| echo: false
+learnr2::question(
+  "Improve the plot. Add to the RVM panel a band of one predictive standard deviation on each side of its curve, and to the SVM panel its epsilon-tube, give the plot a minimal theme, and add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: relevance-vector-machines-12-answer
+#| echo: true
+#| fig-alt: "Two panels, RVM and SVM, each showing the 50 training points, a fitted sine-shaped curve, and a shaded band around it, with the kept points circled. The RVM keeps 4 of the 50 points and the SVM 23, and both predict new data with an RMS error of 0.317."
+phi <- function(x) cbind(1, exp(-10 * outer(x, sine_train$x, "-")^2))
+
+fit_rvm <- function(Phi, t, iterations) {
+  alpha <- rep(1, ncol(Phi))
+  beta <- 1 / var(t)
+  keep <- seq_len(ncol(Phi))
+  for (i in seq_len(iterations)) {
+    P <- Phi[, keep, drop = FALSE]
+    Sigma <- solve(diag(alpha[keep], length(keep)) + beta * crossprod(P))
+    m <- drop(beta * Sigma %*% crossprod(P, t))
+    gamma <- 1 - alpha[keep] * diag(Sigma)
+    alpha[keep] <- gamma / m^2
+    beta <- (length(t) - sum(gamma)) / sum((t - P %*% m)^2)
+    keep <- keep[alpha[keep] < 1e9]
+  }
+  P <- Phi[, keep, drop = FALSE]
+  Sigma <- solve(diag(alpha[keep], length(keep)) + beta * crossprod(P))
+  list(keep = keep, alpha = alpha, beta = beta, Sigma = Sigma,
+       m = drop(beta * Sigma %*% crossprod(P, t)))
+}
+
+rms <- function(prediction, t) sqrt(mean((prediction - t)^2))
+
+fit <- fit_rvm(phi(sine_train$x), sine_train$t, 500)
+
+svm_fit <- svm(t ~ x, data = sine_train, type = "eps-regression",
+               kernel = "radial", gamma = 10, cost = 1, epsilon = 0.2,
+               scale = FALSE)
+
+grid <- tibble(x = seq(0, 1, length.out = 201))
+
+curves <- bind_rows(
+  RVM = mutate(grid,
+               P = phi(x)[, fit$keep],
+               y = drop(P %*% fit$m),
+               band = sqrt(1 / fit$beta + rowSums((P %*% fit$Sigma) * P))) |>
+    select(-P),
+  SVM = mutate(grid, y = predict(svm_fit, grid), band = 0.2),
+  .id = "model"
+)
+
+vectors <- bind_rows(
+  RVM = sine_train[fit$keep - 1, ],
+  SVM = sine_train[svm_fit$index, ],
+  .id = "model"
+)
+
+ggplot(curves, aes(x = x)) +
+  geom_ribbon(aes(ymin = y - band, ymax = y + band), fill = "grey85") +
+  geom_point(data = sine_train, aes(y = t), color = "grey50") +
+  geom_line(aes(y = y)) +
+  geom_point(data = vectors, aes(y = t), shape = 1, size = 4) +
+  facet_wrap(~ model) +
+  theme_minimal() +
+  labs(
+    title = "RVM and SVM Regression on Noisy Sine Data",
+    subtitle = "The RVM keeps 4 of the 50 points (circled), the SVM 23,\nand both predict new data with an RMS error of 0.317",
+    x = "x",
+    y = "t",
+    caption = "Source: 50 simulated points, sin(2 pi x) plus noise, seed 1"
+  )
+```
+
+###
+
+The RVM pays for its sparsity in training: the evidence is not convex, and each round inverts a matrix as large as the number of columns still in play. The book's answer is a sequential algorithm that starts from one column and adds, re-estimates, or removes one at a time by the test $q_i^2 > s_i$, so the matrices stay as small as the final model.
+
+## Summary
+
+This tutorial covered Chapter 7: Sparse Kernel Machines from [*Pattern Recognition and Machine Learning*](https://www.microsoft.com/en-us/research/people/cmbishop/prml-book/) by Christopher M. Bishop. You fitted a support vector machine by solving its dual problem as a quadratic program, found the few training points that fix its decision boundary, watched the penalty $C$ and the kernel width $\gamma$ reshape that boundary, and built a relevance vector machine that pruned its own basis functions until only a handful remained.
+
+For the relevance vector machine, read Michael Tipping's ["Sparse Bayesian Learning and the Relevance Vector Machine"](https://www.jmlr.org/papers/v1/tipping01a.html) (2001), which the chapter cites throughout. For support vector machines with less mathematics and more practice, read Chapter 9 of [*An Introduction to Statistical Learning*](https://www.statlearning.com/) by Gareth James, Daniela Witten, Trevor Hastie, and Robert Tibshirani, whose companion tutorials in [**james.islr**](https://github.com/learnr2-tutorials/james.islr) fit SVMs with **e1071**.
+
+### Exercise 1
+
+Render one last time. Your page should show your two plots. Commit and push.
+
+Open your repo on GitHub, click `analysis.qmd`, and paste the URL of that page below.
+
+```{r}
+#| label: summary-1
+#| echo: false
+learnr2::question(
+  "Render one last time. Your page should show your two plots. Commit and push. Open your repo on GitHub, click analysis.qmd, and paste the URL of that page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://github.com/your-github-username/sparse-kernel-machines/blob/main/analysis.qmd
+```
+
+###
+
+The SVM was first justified by *computational learning theory*, whose PAC framework asks how much data guarantees, with probability at least $1 - \delta$, an error rate below $\epsilon$ for any data distribution. Because the bounds must hold for every distribution, the book judges them far too pessimistic to guide practice.
+
+### Exercise 2
+
+Publish your analysis to GitHub Pages. In a bash Terminal, run:
+
+```bash
+quarto publish gh-pages analysis.qmd
+```
+
+Paste the URL of your published page below.
+
+```{r}
+#| label: summary-2
+#| echo: false
+learnr2::question(
+  "Publish your analysis to GitHub Pages. In a bash Terminal, run: quarto publish gh-pages analysis.qmd. Paste the URL of your published page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://your-github-username.github.io/sparse-kernel-machines/
+```
+
+###
+
+An SVM separates only two classes, so $K$ classes take several of them: $K$ machines that each pit one class against the rest, or $K(K-1)/2$ that each pit one pair against each other, which is LIBSVM's choice. The RVM avoids the patchwork, since it can use a softmax over $K$ outputs and return a probability for each class.
+
+## Your Answers
+
+```{r}
+#| label: your-answers-1
+#| echo: false
+learnr2::question(
+  "How many minutes, approximately, did it take you to complete this
+  tutorial? For example, an hour and a half would be 90 minutes.",
+  type = "reflection_editable",
+  validate = "integer"
+)
+```
+
+```{r}
+#| label: your-answers-2
+#| echo: false
+learnr2::download_answers_button(filename_prefix = "sparse-kernel-machines")
+```

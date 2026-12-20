@@ -118,6 +118,11 @@ Each chapter's tutorial:
   students' draws match ours under the same seed. A tutorial that loads MASS loads
   it before the tidyverse, so that dplyr's `select()` is not hidden; one that only
   calls `MASS::mvrnorm()` need not load it.
+- **Package quirks.** e1071 reports an SVM's w and b with the opposite sign
+  when the first row's class is the negative one; kernlab's `rbfdot(sigma)` plays
+  the role of gamma, not of the book's σ; `quadprog::solve.QP` needs 1e-8 added to
+  the diagonal. kernlab masks `ggplot2::alpha` and `purrr::cross`, and e1071 masks
+  `ggplot2::element`.
 
 ## Discoveries already made
 
@@ -166,6 +171,12 @@ tutorial's findings when it is pushed.
   0.003 of every exact value. Ising de-noising of a 64 by 64 ring by ICM reaches
   95.3% at beta = 1 and stops at a local optimum; its accuracy changes only in
   steps, at beta = eta/4 and eta/2.
+- **Chapter 7.** A soft-margin linear SVM on 100 overlapping points keeps 23
+  support vectors, with the KKT groups exact; lowering C widens the margin while
+  test error barely moves; raising the Gaussian kernel's gamma from 0.1 to 100
+  raises support vectors from 31 to 99 and test error from 7.7% to 28.6%. The RVM
+  prunes 51 basis functions to 4 relevance vectors with the same test RMS (0.317)
+  as an SVM with 23, and its band shrinks to the noise level away from the data.
 
 ## Departures from the guide
 
