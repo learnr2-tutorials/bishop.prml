@@ -1,0 +1,1488 @@
+---
+title: "Graphical Models"
+subtitle: "Bayesian networks, conditional independence and explaining away, and image de-noising with a Markov random field."
+format: live-html
+engine: knitr
+toc: true
+toc-depth: 2
+learnr2:
+  ordering: 8
+---
+
+{{< include _extensions/r-wasm/live/_knitr.qmd >}}
+
+```{r}
+#| label: setup
+#| include: false
+library(tidyverse)
+knitr::opts_chunk$set(out.width = "90%")
+```
+
+## Student Information
+
+```{r}
+#| label: student-information-1
+#| echo: false
+learnr2::student_info()
+```
+
+## Introduction
+
+This tutorial covers Chapter 8: Graphical Models from [*Pattern Recognition and Machine Learning*](https://www.microsoft.com/en-us/research/people/cmbishop/prml-book/) by Christopher M. Bishop. You will build the book's small network for a car's battery, fuel tank, and fuel gauge, compute its probabilities exactly and by simulation, watch a flat battery explain away an empty gauge reading, and clean up a noisy black-and-white image with a Markov random field.
+
+### Exercise 1
+
+You should be doing this tutorial in a repo named `graphical-models`. If you are not, create one and then connect to it.
+
+Create a new file, `analysis.qmd`, with the title `"Graphical Models"` and your name as the author. In a bash Terminal, render it:
+
+```bash
+quarto render analysis.qmd
+```
+
+Open `analysis.html` with Live Server (right-click it in the Explorer → **Open with Live Server**) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to "Render" when we want you to take these steps.
+
+Create a `.gitignore` with `analysis_files` followed by a blank line. Commit and push. Use AI however you like.
+
+If `show_file()` fails, it is probably because you have not yet loaded `library(learnr2)` in the R Terminal.
+
+In the R Terminal, run `show_file(".gitignore")`. CP/CR.
+
+```{r}
+#| label: introduction-1
+#| echo: false
+learnr2::question(
+  "You should be doing this tutorial in a repo named graphical-models. If you are not, create one and then connect to it. Create a new file, analysis.qmd, with the title \"Graphical Models\" and your name as the author. In a bash Terminal, render it: quarto render analysis.qmd Open analysis.html with Live Server (right-click it in the Explorer → Open with Live Server) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to \"Render\" when we want you to take these steps. Create a .gitignore with analysis_files followed by a blank line. Commit and push. Use AI however you like. If show_file() fails, it is probably because you have not yet loaded library(learnr2) in the R Terminal. In the R Terminal, run show_file(\".gitignore\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_files
+```
+
+###
+
+A probabilistic graphical model draws each random variable as a node and joins related variables with links, so that the picture shows how the joint distribution splits into a product of factors, each involving only a few of the variables. Graphs with arrows, *Bayesian networks*, suit cause and effect, while graphs without them, *Markov random fields*, suit soft constraints, such as neighbouring pixels tending to match.
+
+### Exercise 2
+
+Add a chunk to `analysis.qmd` that loads the **[tidyverse](https://www.tidyverse.org/)**, with `#| message: false` so the startup messages stay out of the rendered page. Add `execute: echo: false` to the YAML header. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: introduction-2
+#| echo: false
+learnr2::question(
+  "Add a chunk to analysis.qmd that loads the tidyverse, with #| message: false so the startup messages stay out of the rendered page. Add execute: echo: false to the YAML header. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+library(tidyverse)
+```
+
+###
+
+Applying the product rule twice writes any joint distribution of three variables as $p(a, b, c) = p(c \mid a, b)\,p(b \mid a)\,p(a)$ (the book's (8.2)), whose graph has an arrow between every pair of nodes. A graph says something about a distribution only through the arrows it leaves out.
+
+## Bayesian networks
+
+The chapter's car has three binary variables: a battery that is charged ($B = 1$) or flat ($B = 0$), a fuel tank that is full ($F = 1$) or empty ($F = 0$), and an electric fuel gauge that reads full ($G = 1$) or empty ($G = 0$). Arrows run from $B$ and from $F$ into $G$, because the reading depends on both.
+
+### Exercise 1
+
+The battery and the tank are independent, and each is in its good state with probability 0.9. The gauge reads full with probability 0.8 when the battery is charged and the tank is full, 0.2 when just one of them has failed, and 0.1 when both have.
+
+Add a chunk that makes `gauge`, a tibble with one row for each combination of `B` and `F` and a column, `p_full`, holding the probability that the gauge reads full. Print `gauge`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: bayesian-networks-1
+#| echo: false
+learnr2::question(
+  "The battery and the tank are independent, and each is in its good state with probability 0.9. The gauge reads full with probability 0.8 when the battery is charged and the tank is full, 0.2 when just one of them has failed, and 0.1 when both have. Add a chunk that makes gauge, a tibble with one row for each combination of B and F and a column, p_full, holding the probability that the gauge reads full. Print gauge. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: bayesian-networks-1-answer
+#| echo: true
+gauge <- tribble(
+  ~B, ~F, ~p_full,
+  1,  1,  0.8,
+  1,  0,  0.2,
+  0,  1,  0.2,
+  0,  0,  0.1
+)
+
+gauge
+```
+
+###
+
+These four numbers, one for each setting of its parents, are all that the gauge's node needs. A child with $M$ binary parents needs $2^M$ of them, which is why the book's (8.10) offers a logistic sigmoid of a weighted sum of the parents instead, with only $M + 1$ parameters.
+
+### Exercise 2
+
+A directed graph's joint distribution multiplies together one conditional distribution for each node, given that node's parents: $p(\mathbf{x}) = \prod_{k=1}^{K} p(x_k \mid \text{pa}_k)$ (the book's (8.5)). For the car, that is $p(B, F, G) = p(B)\,p(F)\,p(G \mid B, F)$.
+
+Keep `gauge`. Below it, make `joint`, a tibble with one row for each of the 8 combinations of `B`, `F`, and `G`, and a column, `p`, holding $p(B, F, G)$. Print `joint`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: bayesian-networks-2
+#| echo: false
+learnr2::question(
+  "A directed graph's joint distribution multiplies together one conditional distribution for each node, given that node's parents: p(x) = product over k of p(x_k | pa_k) (the book's (8.5)). For the car, that is p(B, F, G) = p(B) p(F) p(G | B, F). Keep gauge. Below it, make joint, a tibble with one row for each of the 8 combinations of B, F, and G, and a column, p, holding p(B, F, G). Print joint. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: bayesian-networks-2-answer
+#| echo: true
+gauge <- tribble(
+  ~B, ~F, ~p_full,
+  1,  1,  0.8,
+  1,  0,  0.2,
+  0,  1,  0.2,
+  0,  0,  0.1
+)
+
+joint <- expand_grid(B = c(0, 1), F = c(0, 1), G = c(0, 1)) |>
+  left_join(gauge, by = join_by(B, F)) |>
+  mutate(p = if_else(B == 1, 0.9, 0.1) * if_else(F == 1, 0.9, 0.1) *
+           if_else(G == 1, p_full, 1 - p_full)) |>
+  select(-p_full)
+
+joint
+```
+
+###
+
+The eight probabilities add up to 1, as they always do when each factor is a proper distribution. An arbitrary distribution over three binary variables takes 7 numbers, while this graph needs 6, one each for $B$ and $F$ and four for the gauge.
+
+### Exercise 3
+
+Keep `gauge` and `joint`. Replace the line that prints `joint` with a table of two probabilities, computed from `joint`: that the gauge reads empty, $p(G = 0)$, and that the tank is empty given that the gauge reads empty, $p(F = 0 \mid G = 0)$. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: bayesian-networks-3
+#| echo: false
+learnr2::question(
+  "Keep gauge and joint. Replace the line that prints joint with a table of two probabilities, computed from joint: that the gauge reads empty, p(G = 0), and that the tank is empty given that the gauge reads empty, p(F = 0 | G = 0). Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: bayesian-networks-3-answer
+#| echo: true
+gauge <- tribble(
+  ~B, ~F, ~p_full,
+  1,  1,  0.8,
+  1,  0,  0.2,
+  0,  1,  0.2,
+  0,  0,  0.1
+)
+
+joint <- expand_grid(B = c(0, 1), F = c(0, 1), G = c(0, 1)) |>
+  left_join(gauge, by = join_by(B, F)) |>
+  mutate(p = if_else(B == 1, 0.9, 0.1) * if_else(F == 1, 0.9, 0.1) *
+           if_else(G == 1, p_full, 1 - p_full)) |>
+  select(-p_full)
+
+joint |>
+  filter(G == 0) |>
+  summarize(p_gauge_empty = sum(p), p_tank_empty = sum(p[F == 0]) / sum(p))
+```
+
+###
+
+These are the book's (8.30) and (8.32), 0.315 and 0.257. An empty reading raises the chance of an empty tank from 0.1 to 0.257, but the gauge is so unreliable that about three quarters of its empty readings still come from full tanks.
+
+### Exercise 4
+
+Keep `gauge` and `joint`. Replace the table with one that shows, for each state of the battery, the probability that the tank is empty, $p(F = 0 \mid B)$. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: bayesian-networks-4
+#| echo: false
+learnr2::question(
+  "Keep gauge and joint. Replace the table with one that shows, for each state of the battery, the probability that the tank is empty, p(F = 0 | B). Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: bayesian-networks-4-answer
+#| echo: true
+gauge <- tribble(
+  ~B, ~F, ~p_full,
+  1,  1,  0.8,
+  1,  0,  0.2,
+  0,  1,  0.2,
+  0,  0,  0.1
+)
+
+joint <- expand_grid(B = c(0, 1), F = c(0, 1), G = c(0, 1)) |>
+  left_join(gauge, by = join_by(B, F)) |>
+  mutate(p = if_else(B == 1, 0.9, 0.1) * if_else(F == 1, 0.9, 0.1) *
+           if_else(G == 1, p_full, 1 - p_full)) |>
+  select(-p_full)
+
+joint |>
+  summarize(p_tank_empty = sum(p[F == 0]) / sum(p), .by = B)
+```
+
+###
+
+Both are 0.1, so the battery tells you nothing about the tank: $B \perp\!\!\!\perp F$. On the only path between them, $B \to G \leftarrow F$, the arrows meet *head to head* at $G$, and such a node blocks the path as long as it is not observed (the book's (8.29)).
+
+### Exercise 5
+
+Keep `gauge` and `joint`. Replace the table with one that shows the same probability for each state of the battery, but only among the states in which the gauge reads empty: $p(F = 0 \mid B, G = 0)$. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: bayesian-networks-5
+#| echo: false
+learnr2::question(
+  "Keep gauge and joint. Replace the table with one that shows the same probability for each state of the battery, but only among the states in which the gauge reads empty: p(F = 0 | B, G = 0). Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: bayesian-networks-5-answer
+#| echo: true
+gauge <- tribble(
+  ~B, ~F, ~p_full,
+  1,  1,  0.8,
+  1,  0,  0.2,
+  0,  1,  0.2,
+  0,  0,  0.1
+)
+
+joint <- expand_grid(B = c(0, 1), F = c(0, 1), G = c(0, 1)) |>
+  left_join(gauge, by = join_by(B, F)) |>
+  mutate(p = if_else(B == 1, 0.9, 0.1) * if_else(F == 1, 0.9, 0.1) *
+           if_else(G == 1, p_full, 1 - p_full)) |>
+  select(-p_full)
+
+joint |>
+  filter(G == 0) |>
+  summarize(p_tank_empty = sum(p[F == 0]) / sum(p), .by = B)
+```
+
+###
+
+Once the gauge is seen, the battery matters: a flat one lowers the chance of an empty tank to 0.111, the book's (8.33), and a charged one raises it to 0.308. The flat battery *explains away* the empty reading, though 0.111 is still above 0.1, because the reading remains some evidence that the tank is empty.
+
+### Exercise 6
+
+To draw a sample from a directed graph, visit the nodes in an order that puts every parent before its children, and draw each node from its distribution given the values already drawn for its parents. The book calls this *ancestral sampling* (its Section 8.1.2).
+
+Start a new chunk. Add a function, `simulate_cars()`, that takes a number of cars `N` and returns a tibble with columns `B`, `F`, and `G`. It draws `B` and `F` independently, each equal to 1 with probability 0.9, and then draws `G` for each car from the row of `gauge` that matches its `B` and `F`. Set the seed to 1, make `cars` with 100,000 cars, and print it. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: bayesian-networks-6
+#| echo: false
+learnr2::question(
+  "To draw a sample from a directed graph, visit the nodes in an order that puts every parent before its children, and draw each node from its distribution given the values already drawn for its parents. The book calls this ancestral sampling (its Section 8.1.2). Start a new chunk. Add a function, simulate_cars(), that takes a number of cars N and returns a tibble with columns B, F, and G. It draws B and F independently, each equal to 1 with probability 0.9, and then draws G for each car from the row of gauge that matches its B and F. Set the seed to 1, make cars with 100,000 cars, and print it. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: bayesian-networks-6-answer
+#| echo: true
+simulate_cars <- function(N) {
+  tibble(B = rbinom(N, 1, 0.9), F = rbinom(N, 1, 0.9)) |>
+    left_join(gauge, by = join_by(B, F)) |>
+    mutate(G = rbinom(N, 1, p_full)) |>
+    select(-p_full)
+}
+
+set.seed(1)
+cars <- simulate_cars(100000)
+
+cars
+```
+
+###
+
+Each row is an imaginary car, made the way the model says cars come about, which is why the book calls models like this *generative*. Chapter 1's polynomial is not one, since it puts no distribution on its inputs $x$, so there is no way to sample new inputs from it.
+
+### Exercise 7
+
+Keep the function and `cars`. Replace the line that prints `cars` with a table that counts the cars in each of the 8 combinations of `B`, `F`, and `G`, shows each count's share of the 100,000 cars, and puts the exact probability `p` from `joint` beside it. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: bayesian-networks-7
+#| echo: false
+learnr2::question(
+  "Keep the function and cars. Replace the line that prints cars with a table that counts the cars in each of the 8 combinations of B, F, and G, shows each count's share of the 100,000 cars, and puts the exact probability p from joint beside it. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: bayesian-networks-7-answer
+#| echo: true
+simulate_cars <- function(N) {
+  tibble(B = rbinom(N, 1, 0.9), F = rbinom(N, 1, 0.9)) |>
+    left_join(gauge, by = join_by(B, F)) |>
+    mutate(G = rbinom(N, 1, p_full)) |>
+    select(-p_full)
+}
+
+set.seed(1)
+cars <- simulate_cars(100000)
+
+cars |>
+  count(B, F, G) |>
+  mutate(share = n / sum(n)) |>
+  left_join(joint, by = join_by(B, F, G))
+```
+
+###
+
+Every share is within 0.001 of its exact probability. The rarest combination, a flat battery and an empty tank with the gauge reading full, has probability 0.001 and turned up 80 times rather than the 100 you would expect.
+
+### Exercise 8
+
+Keep the function and `cars`. Replace the table with one that keeps only the cars whose gauge reads empty and shows, for each state of the battery, the number of cars and the share of them whose tank is empty. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: bayesian-networks-8
+#| echo: false
+learnr2::question(
+  "Keep the function and cars. Replace the table with one that keeps only the cars whose gauge reads empty and shows, for each state of the battery, the number of cars and the share of them whose tank is empty. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: bayesian-networks-8-answer
+#| echo: true
+simulate_cars <- function(N) {
+  tibble(B = rbinom(N, 1, 0.9), F = rbinom(N, 1, 0.9)) |>
+    left_join(gauge, by = join_by(B, F)) |>
+    mutate(G = rbinom(N, 1, p_full)) |>
+    select(-p_full)
+}
+
+set.seed(1)
+cars <- simulate_cars(100000)
+
+cars |>
+  filter(G == 0) |>
+  summarize(cars = n(), p_tank_empty = mean(F == 0), .by = B)
+```
+
+###
+
+The simulated shares, 0.110 and 0.305, sit close to the exact 0.111 and 0.308. Keeping only the samples that agree with what was observed threw away 68% of the cars, and the rarer the observation, the more of them this *rejection* wastes, one reason the book's Chapter 11 develops better ways to sample.
+
+### Exercise 9
+
+Now suppose you never see the gauge yourself. A driver looks at it and tells you what it shows, and reports correctly with probability 0.9 (the setup of the book's Exercise 8.11). The report, $D$, is a child of $G$.
+
+Change `simulate_cars()` so that it also draws `D`, equal to `G` with probability 0.9 and to the opposite reading otherwise. Set the seed to 1 again and remake `cars`. Replace the table with one that keeps only the cars whose driver reports an empty gauge and shows, for each state of the battery, the number of cars and the share of them whose tank is empty. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: bayesian-networks-9
+#| echo: false
+learnr2::question(
+  "Now suppose you never see the gauge yourself. A driver looks at it and tells you what it shows, and reports correctly with probability 0.9 (the setup of the book's Exercise 8.11). The report, D, is a child of G. Change simulate_cars() so that it also draws D, equal to G with probability 0.9 and to the opposite reading otherwise. Set the seed to 1 again and remake cars. Replace the table with one that keeps only the cars whose driver reports an empty gauge and shows, for each state of the battery, the number of cars and the share of them whose tank is empty. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: bayesian-networks-9-answer
+#| echo: true
+simulate_cars <- function(N) {
+  tibble(B = rbinom(N, 1, 0.9), F = rbinom(N, 1, 0.9)) |>
+    left_join(gauge, by = join_by(B, F)) |>
+    mutate(G = rbinom(N, 1, p_full),
+           D = if_else(runif(N) < 0.9, G, 1 - G)) |>
+    select(-p_full)
+}
+
+set.seed(1)
+cars <- simulate_cars(100000)
+
+cars |>
+  filter(D == 0) |>
+  summarize(cars = n(), p_tank_empty = mean(F == 0), .by = B)
+```
+
+###
+
+The battery still changes the answer, from 0.110 when it is flat to 0.239 when it is charged, though $G$ itself is never seen. A head-to-head node stops blocking its path as soon as it, *or any node descended from it*, is observed, and $D$ is a descendant of $G$.
+
+### Exercise 10
+
+Keep the function and `cars`. Below them, make `joint_d`: `joint` with one row for each value of `D` as well, 16 rows in all, and `p` multiplied by $p(D \mid G)$, so that it holds $p(B, F, G, D)$. Replace the table with one that shows, for each state of the battery, the exact $p(F = 0 \mid B, D = 0)$, computed from `joint_d`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: bayesian-networks-10
+#| echo: false
+learnr2::question(
+  "Keep the function and cars. Below them, make joint_d: joint with one row for each value of D as well, 16 rows in all, and p multiplied by p(D | G), so that it holds p(B, F, G, D). Replace the table with one that shows, for each state of the battery, the exact p(F = 0 | B, D = 0), computed from joint_d. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: bayesian-networks-10-answer
+#| echo: true
+simulate_cars <- function(N) {
+  tibble(B = rbinom(N, 1, 0.9), F = rbinom(N, 1, 0.9)) |>
+    left_join(gauge, by = join_by(B, F)) |>
+    mutate(G = rbinom(N, 1, p_full),
+           D = if_else(runif(N) < 0.9, G, 1 - G)) |>
+    select(-p_full)
+}
+
+set.seed(1)
+cars <- simulate_cars(100000)
+
+joint_d <- joint |>
+  cross_join(tibble(D = c(0, 1))) |>
+  mutate(p = p * if_else(D == G, 0.9, 0.1))
+
+joint_d |>
+  filter(D == 0) |>
+  summarize(p_tank_empty = sum(p[F == 0]) / sum(p), .by = B)
+```
+
+###
+
+The exact values, 0.110 and 0.240, agree with the simulation. A report that is right only 90% of the time is weaker evidence than the gauge itself, so the gap between a charged and a flat battery narrows, from 0.308 against 0.111 to 0.240 against 0.110.
+
+### Exercise 11
+
+Keep the function, `cars`, and `joint_d`. Replace the table with code that makes `results`, with one row for each combination of what was observed and the state of the battery, and two columns holding the probability that the tank is empty: `Exact`, from `joint_d`, and `Simulated`, from `cars`. What was observed is one of three: nothing, the gauge reading empty, or the driver reporting empty. Print `results`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: bayesian-networks-11
+#| echo: false
+learnr2::question(
+  "Keep the function, cars, and joint_d. Replace the table with code that makes results, with one row for each combination of what was observed and the state of the battery, and two columns holding the probability that the tank is empty: Exact, from joint_d, and Simulated, from cars. What was observed is one of three: nothing, the gauge reading empty, or the driver reporting empty. Print results. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: bayesian-networks-11-answer
+#| echo: true
+simulate_cars <- function(N) {
+  tibble(B = rbinom(N, 1, 0.9), F = rbinom(N, 1, 0.9)) |>
+    left_join(gauge, by = join_by(B, F)) |>
+    mutate(G = rbinom(N, 1, p_full),
+           D = if_else(runif(N) < 0.9, G, 1 - G)) |>
+    select(-p_full)
+}
+
+set.seed(1)
+cars <- simulate_cars(100000)
+
+joint_d <- joint |>
+  cross_join(tibble(D = c(0, 1))) |>
+  mutate(p = p * if_else(D == G, 0.9, 0.1))
+
+both <- bind_rows(Exact = joint_d, Simulated = mutate(cars, p = 1),
+                  .id = "method")
+
+results <- bind_rows(
+  Nothing = both,
+  `Gauge reads empty` = filter(both, G == 0),
+  `Driver reports empty` = filter(both, D == 0),
+  .id = "observed"
+) |>
+  summarize(p_empty = sum(p[F == 0]) / sum(p), .by = c(observed, method, B)) |>
+  pivot_wider(names_from = method, values_from = p_empty)
+
+results
+```
+
+###
+
+Giving every simulated car a weight `p` of 1 lets one piece of code fill both columns: the same share of weights is an exact probability when the weights are probabilities, and a frequency when each car counts once. All six simulated values lie within 0.003 of the exact ones.
+
+### Exercise 12
+
+Keep the code that makes `results`. Replace the line that prints it with a bar chart of the exact probability that the tank is empty for each kind of observation, with side-by-side bars for the two states of the battery. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: bayesian-networks-12
+#| echo: false
+learnr2::question(
+  "Keep the code that makes results. Replace the line that prints it with a bar chart of the exact probability that the tank is empty for each kind of observation, with side-by-side bars for the two states of the battery. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: bayesian-networks-12-answer
+#| echo: true
+#| fig-alt: "Bar chart of the exact probability that the tank is empty for three kinds of observation, with side-by-side bars for B = 0 and B = 1. The two bars are equal, at 0.1, only when nothing is observed, and the bar for B = 1 is far taller after an empty gauge reading or report."
+simulate_cars <- function(N) {
+  tibble(B = rbinom(N, 1, 0.9), F = rbinom(N, 1, 0.9)) |>
+    left_join(gauge, by = join_by(B, F)) |>
+    mutate(G = rbinom(N, 1, p_full),
+           D = if_else(runif(N) < 0.9, G, 1 - G)) |>
+    select(-p_full)
+}
+
+set.seed(1)
+cars <- simulate_cars(100000)
+
+joint_d <- joint |>
+  cross_join(tibble(D = c(0, 1))) |>
+  mutate(p = p * if_else(D == G, 0.9, 0.1))
+
+both <- bind_rows(Exact = joint_d, Simulated = mutate(cars, p = 1),
+                  .id = "method")
+
+results <- bind_rows(
+  Nothing = both,
+  `Gauge reads empty` = filter(both, G == 0),
+  `Driver reports empty` = filter(both, D == 0),
+  .id = "observed"
+) |>
+  summarize(p_empty = sum(p[F == 0]) / sum(p), .by = c(observed, method, B)) |>
+  pivot_wider(names_from = method, values_from = p_empty)
+
+results |>
+  ggplot(aes(x = observed, y = Exact, fill = factor(B))) +
+  geom_col(position = "dodge")
+```
+
+###
+
+The two bars match only when nothing is observed. The x-axis sorts the observations alphabetically, which puts "Nothing" last, so the next plot keeps the order of the rows of `results`.
+
+### Exercise 13
+
+Improve the plot. Keep the observations in the order of the rows of `results`, label the battery states "Flat" and "Charged", and add the simulated probabilities as points on top of the bars. Add a dashed horizontal line at 0.1, the probability of an empty tank before anything is observed. Show the y-axis as percentages, and give the plot a minimal theme. Add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: bayesian-networks-13
+#| echo: false
+learnr2::question(
+  "Improve the plot. Keep the observations in the order of the rows of results, label the battery states \"Flat\" and \"Charged\", and add the simulated probabilities as points on top of the bars. Add a dashed horizontal line at 0.1, the probability of an empty tank before anything is observed. Show the y-axis as percentages, and give the plot a minimal theme. Add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: bayesian-networks-13-answer
+#| echo: true
+#| fig-alt: "Bar chart of the probability that the tank is empty when nothing is observed, when the gauge reads empty, and when the driver reports empty, with bars for a charged and a flat battery, simulated values as points, and a dashed line at 10%. Battery and tank are independent until the gauge is seen, and then a flat battery explains away the empty reading, holding the probability near 11% while a charged battery raises it to about 31%."
+simulate_cars <- function(N) {
+  tibble(B = rbinom(N, 1, 0.9), F = rbinom(N, 1, 0.9)) |>
+    left_join(gauge, by = join_by(B, F)) |>
+    mutate(G = rbinom(N, 1, p_full),
+           D = if_else(runif(N) < 0.9, G, 1 - G)) |>
+    select(-p_full)
+}
+
+set.seed(1)
+cars <- simulate_cars(100000)
+
+joint_d <- joint |>
+  cross_join(tibble(D = c(0, 1))) |>
+  mutate(p = p * if_else(D == G, 0.9, 0.1))
+
+both <- bind_rows(Exact = joint_d, Simulated = mutate(cars, p = 1),
+                  .id = "method")
+
+results <- bind_rows(
+  Nothing = both,
+  `Gauge reads empty` = filter(both, G == 0),
+  `Driver reports empty` = filter(both, D == 0),
+  .id = "observed"
+) |>
+  summarize(p_empty = sum(p[F == 0]) / sum(p), .by = c(observed, method, B)) |>
+  pivot_wider(names_from = method, values_from = p_empty)
+
+results |>
+  mutate(observed = fct_inorder(observed),
+         battery = if_else(B == 1, "Charged", "Flat")) |>
+  ggplot(aes(x = observed, y = Exact, fill = battery)) +
+  geom_col(position = "dodge") +
+  geom_point(aes(y = Simulated), position = position_dodge(width = 0.9),
+             show.legend = FALSE) +
+  geom_hline(yintercept = 0.1, linetype = "dashed") +
+  scale_y_continuous(labels = scales::label_percent()) +
+  theme_minimal() +
+  labs(
+    title = "Probability the Tank Is Empty, by What Was Observed",
+    subtitle = "Battery and tank are independent until the gauge is seen,\nand then a flat battery explains away an empty reading",
+    x = NULL,
+    y = "Probability the tank is empty",
+    fill = "Battery",
+    caption = "Source: the book's fuel system model; bars exact, points from 100,000 simulated cars, seed 1"
+  )
+```
+
+###
+
+Explaining away is why a node's *Markov blanket*, the smallest set of nodes that cuts it off from the rest of the graph, contains its co-parents as well as its parents and children. Given everything else, the tank depends on the gauge, its child, and also on the battery, the gauge's other parent.
+
+### Exercise 14
+
+Commit `analysis.qmd` with the message below, and push.
+
+```default
+Compute and simulate the fuel gauge network
+```
+
+In the bash Terminal, run `git log --oneline -3`. CP/CR.
+
+```{r}
+#| label: bayesian-networks-14
+#| echo: false
+learnr2::question(
+  "Commit analysis.qmd with the message below, and push. Compute and simulate the fuel gauge network In the bash Terminal, run git log --oneline -3. CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+8d2f4b1 (HEAD -> main, origin/main) Compute and simulate the fuel gauge network
+c41e9a7 Create analysis.qmd
+2b7d0f3 Initial commit
+```
+
+###
+
+In the book's *naive Bayes* classifier, arrows run from a class label to each feature, so the label sits *tail to tail* on every path between two features. Observing the label blocks those paths, which makes the features independent within each class, but when the label is unknown the features are dependent.
+
+## Markov random fields
+
+A Markov random field joins variables with links that have no direction, and in place of conditional distributions it puts a nonnegative *potential* on each clique, a set of nodes that are all linked to one another. The chapter's example restores a black-and-white image: each true pixel $x_i$ is linked to its observed, noisy version $y_i$ and to its four neighbours.
+
+### Exercise 1
+
+Start a new chunk. Make `clean`, a 64 by 64 matrix that holds a ring: 1 for each pixel whose row and column lie more than 12 and less than 24 from the image's center, (32.5, 32.5), and -1 for every other pixel. Show how many pixels take each value. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: markov-random-fields-1
+#| echo: false
+learnr2::question(
+  "Start a new chunk. Make clean, a 64 by 64 matrix that holds a ring: 1 for each pixel whose row and column lie more than 12 and less than 24 from the image's center, (32.5, 32.5), and -1 for every other pixel. Show how many pixels take each value. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: markov-random-fields-1-answer
+#| echo: true
+clean <- outer(1:64, 1:64, \(row, col) {
+  r <- sqrt((row - 32.5)^2 + (col - 32.5)^2)
+  if_else(r > 12 & r < 24, 1, -1)
+})
+
+table(clean)
+```
+
+###
+
+Of the 4,096 pixels, 1,356 belong to the ring and 2,740 to the background. The book codes binary pixels as -1 and +1 rather than 0 and 1, so the product of two pixels is +1 when they agree and -1 when they differ.
+
+### Exercise 2
+
+Keep the code that makes `clean`. Replace the table with a plot of the image, one tile per pixel, with the column on the x-axis, the row on the y-axis, and the fill showing the pixel's value. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: markov-random-fields-2
+#| echo: false
+learnr2::question(
+  "Keep the code that makes clean. Replace the table with a plot of the image, one tile per pixel, with the column on the x-axis, the row on the y-axis, and the fill showing the pixel's value. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: markov-random-fields-2-answer
+#| echo: true
+#| fig-alt: "Raster plot of the 64 by 64 clean image, column on the x-axis and row on the y-axis, filled by pixel value. A light ring of value 1 sits on a dark background of value -1, with a dark disc in its middle."
+clean <- outer(1:64, 1:64, \(row, col) {
+  r <- sqrt((row - 32.5)^2 + (col - 32.5)^2)
+  if_else(r > 12 & r < 24, 1, -1)
+})
+
+tibble(row = c(row(clean)), col = c(col(clean)), value = c(clean)) |>
+  ggplot(aes(x = col, y = row, fill = value)) +
+  geom_raster()
+```
+
+###
+
+In an undirected graph, two sets of nodes are independent given a third whenever every path between them passes through the third, with no exception like the head-to-head nodes of a directed graph. So a pixel's Markov blanket is just its neighbours: given them and its own observed value, it is independent of the rest of the image.
+
+### Exercise 3
+
+Keep the code that makes `clean`. Below it, set the seed to 1 and make `u`, a 64 by 64 matrix of draws from the uniform distribution between 0 and 1. Make `noisy` by flipping the sign of each pixel of `clean` whose value of `u` is below 0.1. Replace the plot with the share of pixels of `noisy` that differ from `clean`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: markov-random-fields-3
+#| echo: false
+learnr2::question(
+  "Keep the code that makes clean. Below it, set the seed to 1 and make u, a 64 by 64 matrix of draws from the uniform distribution between 0 and 1. Make noisy by flipping the sign of each pixel of clean whose value of u is below 0.1. Replace the plot with the share of pixels of noisy that differ from clean. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: markov-random-fields-3-answer
+#| echo: true
+clean <- outer(1:64, 1:64, \(row, col) {
+  r <- sqrt((row - 32.5)^2 + (col - 32.5)^2)
+  if_else(r > 12 & r < 24, 1, -1)
+})
+
+set.seed(1)
+u <- matrix(runif(64 * 64), nrow = 64)
+noisy <- ifelse(u < 0.1, -clean, clean)
+
+mean(noisy != clean)
+```
+
+###
+
+Chance flipped 452 pixels, 11.0% of them, a little more than the 10% in the book's example. Keeping `u` makes a noisier image easy later: raise the cutoff, and the same pixels flip along with new ones.
+
+### Exercise 4
+
+The book's energy for an image $\mathbf{x}$ given the observed image $\mathbf{y}$ is $E(\mathbf{x}, \mathbf{y}) = h\sum_i x_i - \beta\sum_{\{i,j\}} x_i x_j - \eta\sum_i x_i y_i$ (its (8.42)), where the middle sum runs over every pair of neighbouring pixels. Lower energy means higher probability.
+
+Start a new chunk. Add a function, `energy()`, that takes an image `x`, an observed image `y`, and `beta`, `eta`, and `h`, with defaults of 1, 2.1, and 0, the book's values, and returns $E(\mathbf{x}, \mathbf{y})$. Use it to make a table of the energy of two candidates for `x`, `noisy` and `clean`, each with `y = noisy`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: markov-random-fields-4
+#| echo: false
+learnr2::question(
+  "The book's energy for an image x given the observed image y is E(x, y) = h times the sum of x_i, minus beta times the sum of x_i x_j over every pair of neighbouring pixels, minus eta times the sum of x_i y_i (its (8.42)). Lower energy means higher probability. Start a new chunk. Add a function, energy(), that takes an image x, an observed image y, and beta, eta, and h, with defaults of 1, 2.1, and 0, the book's values, and returns E(x, y). Use it to make a table of the energy of two candidates for x, noisy and clean, each with y = noisy. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: markov-random-fields-4-answer
+#| echo: true
+energy <- function(x, y, beta = 1, eta = 2.1, h = 0) {
+  pairs <- sum(x[-1, ] * x[-nrow(x), ]) + sum(x[, -1] * x[, -ncol(x)])
+  h * sum(x) - beta * pairs - eta * sum(x * y)
+}
+
+tibble(x = c("noisy", "clean"),
+       energy = c(energy(noisy, noisy), energy(clean, noisy)))
+```
+
+###
+
+The clean image has the lower energy, -14,191 against -13,100, so the model rates it the more probable of the two. The joint distribution is $p(\mathbf{x}, \mathbf{y}) = \frac{1}{Z}\exp\{-E(\mathbf{x}, \mathbf{y})\}$ (the book's (8.43)), and its normalizing constant $Z$ is a sum over $2^{8192}$ pairs of images, far too many ever to add up.
+
+### Exercise 5
+
+Flipping one pixel $x_j$ changes the energy by $2 x_j (\beta s_j + \eta y_j - h)$, where $s_j$ is the sum of its neighbours. That depends only on the pixel's neighbours and its observed value.
+
+Keep `energy()`. Add a function, `neighbour_sum()`, that takes an image, a row, and a column, and returns the sum of the pixel's neighbours above, below, left, and right, skipping any that fall outside the image. Replace the table with one that shows, for the pixel of `noisy` in row 20 and column 10, the change in `energy()` when that pixel is flipped, beside the change from the formula. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: markov-random-fields-5
+#| echo: false
+learnr2::question(
+  "Flipping one pixel x_j changes the energy by 2 x_j (beta s_j + eta y_j - h), where s_j is the sum of its neighbours. That depends only on the pixel's neighbours and its observed value. Keep energy(). Add a function, neighbour_sum(), that takes an image, a row, and a column, and returns the sum of the pixel's neighbours above, below, left, and right, skipping any that fall outside the image. Replace the table with one that shows, for the pixel of noisy in row 20 and column 10, the change in energy() when that pixel is flipped, beside the change from the formula. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: markov-random-fields-5-answer
+#| echo: true
+energy <- function(x, y, beta = 1, eta = 2.1, h = 0) {
+  pairs <- sum(x[-1, ] * x[-nrow(x), ]) + sum(x[, -1] * x[, -ncol(x)])
+  h * sum(x) - beta * pairs - eta * sum(x * y)
+}
+
+neighbour_sum <- function(x, i, j) {
+  rows <- c(i - 1, i + 1, i, i)
+  cols <- c(j, j, j - 1, j + 1)
+  inside <- rows >= 1 & rows <= nrow(x) & cols >= 1 & cols <= ncol(x)
+  sum(x[cbind(rows, cols)[inside, , drop = FALSE]])
+}
+
+flipped <- noisy
+flipped[20, 10] <- -noisy[20, 10]
+
+tibble(
+  from_energy = energy(flipped, noisy) - energy(noisy, noisy),
+  from_formula = 2 * noisy[20, 10] *
+    (1 * neighbour_sum(noisy, 20, 10) + 2.1 * noisy[20, 10])
+)
+```
+
+###
+
+Both give 8.2, so flipping this pixel would raise the energy, and the model prefers it as it is. Because the change is local, a pixel's distribution given all the others never needs $Z$, which cancels from the ratio of two probabilities.
+
+### Exercise 6
+
+*Iterated conditional modes*, or ICM, visits the pixels one at a time and sets each to whichever value, -1 or +1, gives the lower energy while every other pixel stays fixed. That is the sign of $\beta s_j + \eta y_j - h$, and when that is 0 the pixel keeps its value.
+
+Keep both functions. Add a function, `icm_sweep()`, that takes `x`, `y`, `beta`, `eta`, and `h`, visits every pixel once, row by row, and updates each in turn. Replace the table with one that shows the energy and the share of pixels that match `clean` for two images: `noisy`, and the result of one sweep that starts from `x = noisy` with `y = noisy`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: markov-random-fields-6
+#| echo: false
+learnr2::question(
+  "Iterated conditional modes, or ICM, visits the pixels one at a time and sets each to whichever value, -1 or +1, gives the lower energy while every other pixel stays fixed. That is the sign of beta s_j + eta y_j - h, and when that is 0 the pixel keeps its value. Keep both functions. Add a function, icm_sweep(), that takes x, y, beta, eta, and h, visits every pixel once, row by row, and updates each in turn. Replace the table with one that shows the energy and the share of pixels that match clean for two images: noisy, and the result of one sweep that starts from x = noisy with y = noisy. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: markov-random-fields-6-answer
+#| echo: true
+energy <- function(x, y, beta = 1, eta = 2.1, h = 0) {
+  pairs <- sum(x[-1, ] * x[-nrow(x), ]) + sum(x[, -1] * x[, -ncol(x)])
+  h * sum(x) - beta * pairs - eta * sum(x * y)
+}
+
+neighbour_sum <- function(x, i, j) {
+  rows <- c(i - 1, i + 1, i, i)
+  cols <- c(j, j, j - 1, j + 1)
+  inside <- rows >= 1 & rows <= nrow(x) & cols >= 1 & cols <= ncol(x)
+  sum(x[cbind(rows, cols)[inside, , drop = FALSE]])
+}
+
+icm_sweep <- function(x, y, beta = 1, eta = 2.1, h = 0) {
+  for (i in 1:nrow(x)) {
+    for (j in 1:ncol(x)) {
+      a <- beta * neighbour_sum(x, i, j) + eta * y[i, j] - h
+      if (a != 0) x[i, j] <- sign(a)
+    }
+  }
+  x
+}
+
+tibble(image = c("noisy", "one sweep"),
+       x = list(noisy, icm_sweep(noisy, noisy))) |>
+  mutate(energy = map_dbl(x, \(x) energy(x, noisy)),
+         correct = map_dbl(x, \(x) mean(x == clean))) |>
+  select(-x)
+```
+
+###
+
+One sweep lowered the energy from -13,100 to -14,063 and raised the share of correct pixels from 0.890 to 0.953. With $\beta = 1$ and $\eta = 2.1$, a pixel changes only when all four of its neighbours disagree with its observed value, because $4\beta$ exceeds $\eta$ but $2\beta$ does not.
+
+### Exercise 7
+
+Keep the three functions. Add a function, `icm()`, that takes `y`, `beta`, `eta`, and `h`, starts from `x = y`, and repeats `icm_sweep()` until a sweep changes no pixel, then returns `x`. Use it to make `restored` from `noisy`. Replace the table with one that shows the energy of `restored` and the share of its pixels that match `clean`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: markov-random-fields-7
+#| echo: false
+learnr2::question(
+  "Keep the three functions. Add a function, icm(), that takes y, beta, eta, and h, starts from x = y, and repeats icm_sweep() until a sweep changes no pixel, then returns x. Use it to make restored from noisy. Replace the table with one that shows the energy of restored and the share of its pixels that match clean. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: markov-random-fields-7-answer
+#| echo: true
+energy <- function(x, y, beta = 1, eta = 2.1, h = 0) {
+  pairs <- sum(x[-1, ] * x[-nrow(x), ]) + sum(x[, -1] * x[, -ncol(x)])
+  h * sum(x) - beta * pairs - eta * sum(x * y)
+}
+
+neighbour_sum <- function(x, i, j) {
+  rows <- c(i - 1, i + 1, i, i)
+  cols <- c(j, j, j - 1, j + 1)
+  inside <- rows >= 1 & rows <= nrow(x) & cols >= 1 & cols <= ncol(x)
+  sum(x[cbind(rows, cols)[inside, , drop = FALSE]])
+}
+
+icm_sweep <- function(x, y, beta = 1, eta = 2.1, h = 0) {
+  for (i in 1:nrow(x)) {
+    for (j in 1:ncol(x)) {
+      a <- beta * neighbour_sum(x, i, j) + eta * y[i, j] - h
+      if (a != 0) x[i, j] <- sign(a)
+    }
+  }
+  x
+}
+
+icm <- function(y, beta = 1, eta = 2.1, h = 0) {
+  x <- y
+  repeat {
+    x_new <- icm_sweep(x, y, beta, eta, h)
+    if (all(x_new == x)) return(x)
+    x <- x_new
+  }
+}
+
+restored <- icm(noisy)
+
+tibble(energy = energy(restored, noisy), correct = mean(restored == clean))
+```
+
+###
+
+Here the second sweep changes nothing, so ICM stops at 95.3% correct, close to the 96% the book reports for its own image. Yet `restored` has a higher energy than `clean`, -14,063 against -14,191, so ICM has stopped at a local optimum, while the graph-cut methods the book mentions find the global one for this model and restore 99% of its image.
+
+### Exercise 8
+
+Keep the four functions and `restored`. Replace the table with a plot of `clean`, `noisy`, and `restored` side by side, one panel for each, with black pixels for 1 and white pixels for -1, the same scale on both axes, and no axes or legend. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: markov-random-fields-8
+#| echo: false
+learnr2::question(
+  "Keep the four functions and restored. Replace the table with a plot of clean, noisy, and restored side by side, one panel for each, with black pixels for 1 and white pixels for -1, the same scale on both axes, and no axes or legend. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: markov-random-fields-8-answer
+#| echo: true
+#| fig-alt: "Three square black-and-white images side by side, labeled Clean, Noisy, and Restored, each showing a black ring on a white background. The noisy image is speckled with single flipped pixels, and the restored image has lost nearly all of them, keeping only small clumps of two or three."
+energy <- function(x, y, beta = 1, eta = 2.1, h = 0) {
+  pairs <- sum(x[-1, ] * x[-nrow(x), ]) + sum(x[, -1] * x[, -ncol(x)])
+  h * sum(x) - beta * pairs - eta * sum(x * y)
+}
+
+neighbour_sum <- function(x, i, j) {
+  rows <- c(i - 1, i + 1, i, i)
+  cols <- c(j, j, j - 1, j + 1)
+  inside <- rows >= 1 & rows <= nrow(x) & cols >= 1 & cols <= ncol(x)
+  sum(x[cbind(rows, cols)[inside, , drop = FALSE]])
+}
+
+icm_sweep <- function(x, y, beta = 1, eta = 2.1, h = 0) {
+  for (i in 1:nrow(x)) {
+    for (j in 1:ncol(x)) {
+      a <- beta * neighbour_sum(x, i, j) + eta * y[i, j] - h
+      if (a != 0) x[i, j] <- sign(a)
+    }
+  }
+  x
+}
+
+icm <- function(y, beta = 1, eta = 2.1, h = 0) {
+  x <- y
+  repeat {
+    x_new <- icm_sweep(x, y, beta, eta, h)
+    if (all(x_new == x)) return(x)
+    x <- x_new
+  }
+}
+
+restored <- icm(noisy)
+
+list(Clean = clean, Noisy = noisy, Restored = restored) |>
+  map(\(m) tibble(row = c(row(m)), col = c(col(m)), value = c(m))) |>
+  list_rbind(names_to = "image") |>
+  ggplot(aes(x = col, y = row, fill = factor(value))) +
+  geom_raster() +
+  scale_fill_manual(values = c("white", "black"), guide = "none") +
+  coord_equal() +
+  facet_wrap(~ image) +
+  theme_void()
+```
+
+###
+
+Nearly all that ICM missed are clumps of two or more flipped pixels: 191 of the 194 wrong pixels in `restored` were flipped by the noise, and only 3 are new mistakes. Inside a clump, each flipped pixel has a flipped neighbour, so it never sees all four neighbours against it.
+
+### Exercise 9
+
+Keep the four functions. Replace the rest of the chunk with a table of the share of pixels that `icm()` restores correctly from `noisy` for $\beta$ = 0, 0.5, 1, and 2. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: markov-random-fields-9
+#| echo: false
+learnr2::question(
+  "Keep the four functions. Replace the rest of the chunk with a table of the share of pixels that icm() restores correctly from noisy for beta = 0, 0.5, 1, and 2. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: markov-random-fields-9-answer
+#| echo: true
+energy <- function(x, y, beta = 1, eta = 2.1, h = 0) {
+  pairs <- sum(x[-1, ] * x[-nrow(x), ]) + sum(x[, -1] * x[, -ncol(x)])
+  h * sum(x) - beta * pairs - eta * sum(x * y)
+}
+
+neighbour_sum <- function(x, i, j) {
+  rows <- c(i - 1, i + 1, i, i)
+  cols <- c(j, j, j - 1, j + 1)
+  inside <- rows >= 1 & rows <= nrow(x) & cols >= 1 & cols <= ncol(x)
+  sum(x[cbind(rows, cols)[inside, , drop = FALSE]])
+}
+
+icm_sweep <- function(x, y, beta = 1, eta = 2.1, h = 0) {
+  for (i in 1:nrow(x)) {
+    for (j in 1:ncol(x)) {
+      a <- beta * neighbour_sum(x, i, j) + eta * y[i, j] - h
+      if (a != 0) x[i, j] <- sign(a)
+    }
+  }
+  x
+}
+
+icm <- function(y, beta = 1, eta = 2.1, h = 0) {
+  x <- y
+  repeat {
+    x_new <- icm_sweep(x, y, beta, eta, h)
+    if (all(x_new == x)) return(x)
+    x <- x_new
+  }
+}
+
+tibble(beta = c(0, 0.5, 1, 2)) |>
+  mutate(correct = map_dbl(beta, \(beta) mean(icm(noisy, beta) == clean)))
+```
+
+###
+
+With $\beta = 0$ the neighbours count for nothing, so the most probable image is the noisy one itself, 0.890 correct, as the book points out, and $\beta = 0.5$ changes nothing either. At $\beta = 2$, three disagreeing neighbours out of four are enough to flip a pixel, and 98.8% of the pixels come out right.
+
+### Exercise 10
+
+Keep the four functions. Replace the table with code that makes `results`, the share of pixels that `icm()` restores correctly for every combination of noise level, 0.05, 0.1, 0.2, and 0.3, and $\beta$, from 0 to 3 in steps of 0.25. Make each noisy image from `clean` and the same `u`, flipping the pixels whose `u` is below the noise level. Print `results`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: markov-random-fields-10
+#| echo: false
+learnr2::question(
+  "Keep the four functions. Replace the table with code that makes results, the share of pixels that icm() restores correctly for every combination of noise level, 0.05, 0.1, 0.2, and 0.3, and beta, from 0 to 3 in steps of 0.25. Make each noisy image from clean and the same u, flipping the pixels whose u is below the noise level. Print results. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: markov-random-fields-10-answer
+#| echo: true
+energy <- function(x, y, beta = 1, eta = 2.1, h = 0) {
+  pairs <- sum(x[-1, ] * x[-nrow(x), ]) + sum(x[, -1] * x[, -ncol(x)])
+  h * sum(x) - beta * pairs - eta * sum(x * y)
+}
+
+neighbour_sum <- function(x, i, j) {
+  rows <- c(i - 1, i + 1, i, i)
+  cols <- c(j, j, j - 1, j + 1)
+  inside <- rows >= 1 & rows <= nrow(x) & cols >= 1 & cols <= ncol(x)
+  sum(x[cbind(rows, cols)[inside, , drop = FALSE]])
+}
+
+icm_sweep <- function(x, y, beta = 1, eta = 2.1, h = 0) {
+  for (i in 1:nrow(x)) {
+    for (j in 1:ncol(x)) {
+      a <- beta * neighbour_sum(x, i, j) + eta * y[i, j] - h
+      if (a != 0) x[i, j] <- sign(a)
+    }
+  }
+  x
+}
+
+icm <- function(y, beta = 1, eta = 2.1, h = 0) {
+  x <- y
+  repeat {
+    x_new <- icm_sweep(x, y, beta, eta, h)
+    if (all(x_new == x)) return(x)
+    x <- x_new
+  }
+}
+
+results <- expand_grid(noise = c(0.05, 0.1, 0.2, 0.3),
+                       beta = seq(0, 3, by = 0.25)) |>
+  mutate(correct = map2_dbl(noise, beta, \(noise, beta) {
+    mean(icm(ifelse(u < noise, -clean, clean), beta) == clean)
+  }))
+
+results
+```
+
+###
+
+Each of the 52 rows is one run of ICM, and the noisy images are nested, since every pixel flipped at 0.05 is flipped at 0.1 too. At a noise level of 0.05, the share correct holds at 0.943 up to $\beta = 0.5$, jumps to 0.986 at 0.75, and jumps again to 0.997 at 1.25.
+
+### Exercise 11
+
+Keep the code that makes `results`. Replace the line that prints it with a line plot of the share of pixels restored correctly against $\beta$, with one colored line for each noise level. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: markov-random-fields-11
+#| echo: false
+learnr2::question(
+  "Keep the code that makes results. Replace the line that prints it with a line plot of the share of pixels restored correctly against beta, with one colored line for each noise level. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: markov-random-fields-11-answer
+#| echo: true
+#| fig-alt: "Line chart of the share of pixels restored correctly, from about 0.7 to 1, against beta from 0 to 3, with one colored line for each noise level of 0.05, 0.1, 0.2, and 0.3. Every line is flat except for jumps between beta = 0.5 and 0.75 and between 1 and 1.25."
+energy <- function(x, y, beta = 1, eta = 2.1, h = 0) {
+  pairs <- sum(x[-1, ] * x[-nrow(x), ]) + sum(x[, -1] * x[, -ncol(x)])
+  h * sum(x) - beta * pairs - eta * sum(x * y)
+}
+
+neighbour_sum <- function(x, i, j) {
+  rows <- c(i - 1, i + 1, i, i)
+  cols <- c(j, j, j - 1, j + 1)
+  inside <- rows >= 1 & rows <= nrow(x) & cols >= 1 & cols <= ncol(x)
+  sum(x[cbind(rows, cols)[inside, , drop = FALSE]])
+}
+
+icm_sweep <- function(x, y, beta = 1, eta = 2.1, h = 0) {
+  for (i in 1:nrow(x)) {
+    for (j in 1:ncol(x)) {
+      a <- beta * neighbour_sum(x, i, j) + eta * y[i, j] - h
+      if (a != 0) x[i, j] <- sign(a)
+    }
+  }
+  x
+}
+
+icm <- function(y, beta = 1, eta = 2.1, h = 0) {
+  x <- y
+  repeat {
+    x_new <- icm_sweep(x, y, beta, eta, h)
+    if (all(x_new == x)) return(x)
+    x <- x_new
+  }
+}
+
+results <- expand_grid(noise = c(0.05, 0.1, 0.2, 0.3),
+                       beta = seq(0, 3, by = 0.25)) |>
+  mutate(correct = map2_dbl(noise, beta, \(noise, beta) {
+    mean(icm(ifelse(u < noise, -clean, clean), beta) == clean)
+  }))
+
+results |>
+  ggplot(aes(x = beta, y = correct, color = factor(noise))) +
+  geom_line()
+```
+
+###
+
+Every line is flat between its jumps, and the jumps come at the same values of $\beta$ whatever the noise. A pixel's update depends on $\beta$ only through whether $\beta s_j$ beats $\eta y_j$, and inside the image $s_j$ is -4, -2, 0, 2, or 4, so only $\beta = \eta/4$ and $\beta = \eta/2$ can change the outcome there.
+
+### Exercise 12
+
+Improve the plot. Add points at each value of $\beta$, and dashed vertical lines at $\beta = \eta/4$ and $\beta = \eta/2$, with $\eta = 2.1$. Show the y-axis as percentages, give the legend a title that says what the noise level means, and give the plot a minimal theme. Add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: markov-random-fields-12
+#| echo: false
+learnr2::question(
+  "Improve the plot. Add points at each value of beta, and dashed vertical lines at beta = eta/4 and beta = eta/2, with eta = 2.1. Show the y-axis as percentages, give the legend a title that says what the noise level means, and give the plot a minimal theme. Add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: markov-random-fields-12-answer
+#| echo: true
+#| fig-alt: "Line chart with points of the percentage of pixels that ICM restores correctly against the coupling strength beta from 0 to 3, one colored line for each share of pixels flipped, 0.05, 0.1, 0.2, and 0.3, with dashed lines at beta = eta/4 and eta/2. Accuracy changes only in steps just past the dashed lines, where four or then three of a pixel's neighbours can outvote its noisy value."
+energy <- function(x, y, beta = 1, eta = 2.1, h = 0) {
+  pairs <- sum(x[-1, ] * x[-nrow(x), ]) + sum(x[, -1] * x[, -ncol(x)])
+  h * sum(x) - beta * pairs - eta * sum(x * y)
+}
+
+neighbour_sum <- function(x, i, j) {
+  rows <- c(i - 1, i + 1, i, i)
+  cols <- c(j, j, j - 1, j + 1)
+  inside <- rows >= 1 & rows <= nrow(x) & cols >= 1 & cols <= ncol(x)
+  sum(x[cbind(rows, cols)[inside, , drop = FALSE]])
+}
+
+icm_sweep <- function(x, y, beta = 1, eta = 2.1, h = 0) {
+  for (i in 1:nrow(x)) {
+    for (j in 1:ncol(x)) {
+      a <- beta * neighbour_sum(x, i, j) + eta * y[i, j] - h
+      if (a != 0) x[i, j] <- sign(a)
+    }
+  }
+  x
+}
+
+icm <- function(y, beta = 1, eta = 2.1, h = 0) {
+  x <- y
+  repeat {
+    x_new <- icm_sweep(x, y, beta, eta, h)
+    if (all(x_new == x)) return(x)
+    x <- x_new
+  }
+}
+
+results <- expand_grid(noise = c(0.05, 0.1, 0.2, 0.3),
+                       beta = seq(0, 3, by = 0.25)) |>
+  mutate(correct = map2_dbl(noise, beta, \(noise, beta) {
+    mean(icm(ifelse(u < noise, -clean, clean), beta) == clean)
+  }))
+
+results |>
+  ggplot(aes(x = beta, y = correct, color = factor(noise))) +
+  geom_vline(xintercept = 2.1 / c(4, 2), linetype = "dashed") +
+  geom_line() +
+  geom_point() +
+  scale_y_continuous(labels = scales::label_percent()) +
+  theme_minimal() +
+  labs(
+    title = "Pixels Restored by ICM, by Coupling Strength and Noise",
+    subtitle = "Accuracy moves only in steps, where beta lets all four (beta > eta/4)\nor three of four (beta > eta/2) neighbours outvote a noisy pixel",
+    x = "Coupling strength beta",
+    y = "Pixels matching the clean image",
+    color = "Share of pixels\nflipped by noise",
+    caption = "Source: simulated 64 by 64 ring image, seed 1; eta = 2.1, h = 0"
+  )
+```
+
+###
+
+ICM passes a single value from pixel to pixel, while the book's *max-sum* algorithm passes a table of values along each link and finds the exact maximum, but only on a graph without loops. A 64 by 64 grid is full of loops, and exact inference on it with the junction tree algorithm costs time exponential in the grid's treewidth, 64, which is why images call for approximations such as loopy belief propagation (the book's Section 8.4.7).
+
+## Summary
+
+This tutorial covered Chapter 8: Graphical Models from [*Pattern Recognition and Machine Learning*](https://www.microsoft.com/en-us/research/people/cmbishop/prml-book/) by Christopher M. Bishop. You have built the book's small network for a car's battery, fuel tank, and fuel gauge, computed its probabilities exactly and by simulation, watched a flat battery explain away an empty gauge reading, and cleaned up a noisy black-and-white image with a Markov random field.
+
+For more on message passing and the sum-product algorithm, and on the Ising model behind the image example, read Chapters 16, 26, and 31 of [*Information Theory, Inference, and Learning Algorithms*](https://www.inference.org.uk/itila/book.html) by David MacKay. For undirected graphical models from a statistician's point of view, read Chapter 17 of [*The Elements of Statistical Learning*](https://hastie.su.domains/ElemStatLearn/) by Trevor Hastie, Robert Tibshirani, and Jerome Friedman.
+
+### Exercise 1
+
+Render one last time. Your page should show your two plots. Commit and push.
+
+Open your repo on GitHub, click `analysis.qmd`, and paste the URL of that page below.
+
+```{r}
+#| label: summary-1
+#| echo: false
+learnr2::question(
+  "Render one last time. Your page should show your two plots. Commit and push. Open your repo on GitHub, click analysis.qmd, and paste the URL of that page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://github.com/your-github-username/graphical-models/blob/main/analysis.qmd
+```
+
+###
+
+On a chain of $N$ variables with $K$ states each, summing out one variable at a time, which amounts to passing messages along the chain, finds every marginal in $O(NK^2)$ steps, where brute force needs $K^N$. The *sum-product algorithm* extends the idea to any tree, once the graph is redrawn as a *factor graph*, with one node for each variable and one for each factor.
+
+### Exercise 2
+
+Publish your analysis to GitHub Pages. In a bash Terminal, run:
+
+```bash
+quarto publish gh-pages analysis.qmd
+```
+
+Paste the URL of your published page below.
+
+```{r}
+#| label: summary-2
+#| echo: false
+learnr2::question(
+  "Publish your analysis to GitHub Pages. In a bash Terminal, run: quarto publish gh-pages analysis.qmd. Paste the URL of your published page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://your-github-username.github.io/graphical-models/
+```
+
+###
+
+To turn a directed graph into an undirected one, link every pair of parents that share a child and then drop the arrows, a step known as *moralization*. For the car, that links the battery to the tank, and the undirected graph can no longer show that the two are independent until the gauge is seen.
+
+## Your Answers
+
+```{r}
+#| label: your-answers-1
+#| echo: false
+learnr2::question(
+  "How many minutes, approximately, did it take you to complete this
+  tutorial? For example, an hour and a half would be 90 minutes.",
+  type = "reflection_editable",
+  validate = "integer"
+)
+```
+
+```{r}
+#| label: your-answers-2
+#| echo: false
+learnr2::download_answers_button(filename_prefix = "graphical-models")
+```
