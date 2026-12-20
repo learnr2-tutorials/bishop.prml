@@ -29,6 +29,7 @@ Suggests:
     kernlab,
     knitr,
     MASS,
+    mclust,
     nnet,
     quadprog,
     quarto,

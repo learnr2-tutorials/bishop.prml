@@ -1,5 +1,8 @@
 # bishop.prml (development version)
 
+* Added the tutorial for Chapter 9, *Mixture Models and EM* (`mixture-models-
+  em`).
+
 * Added the tutorial for Chapter 7, *Sparse Kernel Machines* (`sparse-kernel-
   machines`).
 

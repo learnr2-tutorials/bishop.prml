@@ -1,0 +1,1733 @@
+---
+title: "Mixture Models and EM"
+subtitle: "K-means clustering, Gaussian mixtures, and the EM algorithm."
+format: live-html
+engine: knitr
+toc: true
+toc-depth: 2
+learnr2:
+  ordering: 9
+---
+
+{{< include _extensions/r-wasm/live/_knitr.qmd >}}
+
+```{r}
+#| label: setup
+#| include: false
+library(mclust)
+library(tidyverse)
+knitr::opts_chunk$set(out.width = "90%")
+```
+
+## Student Information
+
+```{r}
+#| label: student-information-1
+#| echo: false
+learnr2::student_info()
+```
+
+## Introduction
+
+This tutorial covers Chapter 9: Mixture Models and EM from [*Pattern Recognition and Machine Learning*](https://www.microsoft.com/en-us/research/people/cmbishop/prml-book/) by Christopher M. Bishop. You will write the K-means algorithm in R, run it on the eruptions of the Old Faithful geyser, and watch its distortion fall at every step and stall at local minima. Then you will fit a mixture of two Gaussians to the same eruptions with the EM algorithm, watch the log likelihood rise at every iteration, and set its soft responsibilities against the hard assignments of K-means.
+
+### Exercise 1
+
+You should be doing this tutorial in a repo named `mixture-models-em`. If you are not, create one and then connect to it.
+
+Create a new file, `analysis.qmd`, with the title `"Mixture Models and EM"` and your name as the author. In a bash Terminal, render it:
+
+```bash
+quarto render analysis.qmd
+```
+
+Open `analysis.html` with Live Server (right-click it in the Explorer → **Open with Live Server**) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to "Render" when we want you to take these steps.
+
+Create a `.gitignore` with `analysis_files` followed by a blank line. Commit and push. Use AI however you like.
+
+If `show_file()` fails, it is probably because you have not yet loaded `library(learnr2)` in the R Terminal.
+
+In the R Terminal, run `show_file(".gitignore")`. CP/CR.
+
+```{r}
+#| label: introduction-1
+#| echo: false
+learnr2::question(
+  "You should be doing this tutorial in a repo named mixture-models-em. If you are not, create one and then connect to it. Create a new file, analysis.qmd, with the title \"Mixture Models and EM\" and your name as the author. In a bash Terminal, render it: quarto render analysis.qmd Open analysis.html with Live Server (right-click it in the Explorer → Open with Live Server) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to \"Render\" when we want you to take these steps. Create a .gitignore with analysis_files followed by a blank line. Commit and push. Use AI however you like. If show_file() fails, it is probably because you have not yet loaded library(learnr2) in the R Terminal. In the R Terminal, run show_file(\".gitignore\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_files
+```
+
+###
+
+A *latent variable* is part of a model but never part of the data, and summing a joint distribution over its values can build a complicated distribution for what we do see out of simple pieces. In this chapter the latent variable is discrete: it records which of $K$ components produced each data point.
+
+### Exercise 2
+
+Add a chunk to `analysis.qmd` that loads **[mclust](https://mclust-org.github.io/mclust/)** and then the **[tidyverse](https://www.tidyverse.org/)**, in that order, with `#| message: false` so the startup messages stay out of the rendered page. If **mclust** is not installed, install it first. Add `execute: echo: false` to the YAML header. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: introduction-2
+#| echo: false
+learnr2::question(
+  "Add a chunk to analysis.qmd that loads mclust and then the tidyverse, in that order, with #| message: false so the startup messages stay out of the rendered page. If mclust is not installed, install it first. Add execute: echo: false to the YAML header. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+library(mclust)
+library(tidyverse)
+```
+
+###
+
+**mclust** fits Gaussian mixtures by the EM algorithm, the subject of this chapter's second half, and you will use it to check your own code. It also has functions named `map()` and `count()`, so loading it before the tidyverse leaves the `map()` of **purrr** and the `count()` of **dplyr** as the ones R finds.
+
+## K-means clustering
+
+Clustering looks for groups in data that come with no labels. K-means sums up each of $K$ groups by a single point, its centre, and you will write it in R and run it on the eruptions of the Old Faithful geyser.
+
+### Exercise 1
+
+Add a chunk that makes `x`, a matrix holding the two columns of `faithful`, `eruptions` and `waiting`, each standardized to mean 0 and standard deviation 1. Print the first six rows of `x`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: k-means-clustering-1
+#| echo: false
+learnr2::question(
+  "Add a chunk that makes x, a matrix holding the two columns of faithful, eruptions and waiting, each standardized to mean 0 and standard deviation 1. Print the first six rows of x. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: k-means-clustering-1-answer
+#| echo: true
+x <- scale(faithful)
+
+head(x)
+```
+
+###
+
+`faithful` holds 272 eruptions of the Old Faithful geyser in Yellowstone: how long each lasted and how long the wait was until the next, both in minutes, with standard deviations of 1.14 and 13.6 minutes. Unscaled, a gap of one standard deviation in waiting time would add 142 times as much to a squared distance as the same gap in length, so the book standardizes both variables before clustering.
+
+### Exercise 2
+
+Add a new chunk that makes a scatterplot of `x`, with `eruptions` on the x-axis and `waiting` on the y-axis. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: k-means-clustering-2
+#| echo: false
+learnr2::question(
+  "Add a new chunk that makes a scatterplot of x, with eruptions on the x-axis and waiting on the y-axis. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: k-means-clustering-2-answer
+#| echo: true
+#| fig-alt: "Scatterplot of standardized waiting time against standardized eruption length for 272 eruptions. The points form two clumps, a smaller one at the lower left and a larger one at the upper right, with a few points between them."
+as_tibble(x) |>
+  ggplot(aes(x = eruptions, y = waiting)) +
+  geom_point()
+```
+
+###
+
+Short eruptions are followed by short waits and long eruptions by long ones, so the points gather in two clumps, a smaller one at the lower left and a larger one at the upper right. Nothing in the data says which clump an eruption belongs to, and finding such groups without labels is the unsupervised problem of *clustering*.
+
+### Exercise 3
+
+K-means describes $K$ clusters by centres $\boldsymbol{\mu}_1, \dots, \boldsymbol{\mu}_K$, and gives each point $\mathbf{x}_n$ indicators $r_{nk}$ that equal 1 for the cluster it belongs to and 0 for the others. Its *E step* holds the centres fixed and assigns each point to the nearest one (the book's (9.2)).
+
+Replace the code in that chunk with a function, `km_e_step()`, that takes `x` and a matrix `mu` with one centre in each row, and returns the number of the centre nearest to each point. Below it, set `mu` to two poor starting centres, $(-1.5, 1)$ and $(1.5, -1)$, and count how many points the E step gives to each. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: k-means-clustering-3
+#| echo: false
+learnr2::question(
+  "K-means describes K clusters by centres mu_1, ..., mu_K, and gives each point x_n indicators r_nk that equal 1 for the cluster it belongs to and 0 for the others. Its E step holds the centres fixed and assigns each point to the nearest one (the book's (9.2)). Replace the code in that chunk with a function, km_e_step(), that takes x and a matrix mu with one centre in each row, and returns the number of the centre nearest to each point. Below it, set mu to two poor starting centres, (-1.5, 1) and (1.5, -1), and count how many points the E step gives to each. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: k-means-clustering-3-answer
+#| echo: true
+km_e_step <- function(x, mu) {
+  dist2 <- sapply(1:nrow(mu), \(k) colSums((t(x) - mu[k, ])^2))
+  apply(dist2, 1, which.min)
+}
+
+mu <- rbind(c(-1.5, 1), c(1.5, -1))
+
+table(km_e_step(x, mu))
+```
+
+###
+
+The book also starts far from both clumps, on purpose, so that the algorithm needs several steps to recover. With two centres, the nearer one is decided by a single line, the one that crosses the segment joining the centres at its midpoint and at right angles, and that line sends 128 points to the first centre and 144 to the second.
+
+### Exercise 4
+
+The *M step* holds the assignments fixed and moves each centre to the mean of the points assigned to it, $\boldsymbol{\mu}_k = \sum_n r_{nk}\mathbf{x}_n / \sum_n r_{nk}$ (the book's (9.4)).
+
+Keep `km_e_step()`. Add a function, `km_m_step()`, that takes `x` and a vector `r` of assignments and returns the matrix of centres, one row per cluster. Replace the table with code that saves the E step's assignments as `r` and prints the centres that the M step computes from them. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: k-means-clustering-4
+#| echo: false
+learnr2::question(
+  "The M step holds the assignments fixed and moves each centre to the mean of the points assigned to it, mu_k = sum over n of r_nk x_n divided by sum over n of r_nk (the book's (9.4)). Keep km_e_step(). Add a function, km_m_step(), that takes x and a vector r of assignments and returns the matrix of centres, one row per cluster. Replace the table with code that saves the E step's assignments as r and prints the centres that the M step computes from them. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: k-means-clustering-4-answer
+#| echo: true
+km_e_step <- function(x, mu) {
+  dist2 <- sapply(1:nrow(mu), \(k) colSums((t(x) - mu[k, ])^2))
+  apply(dist2, 1, which.min)
+}
+
+km_m_step <- function(x, r) {
+  rowsum(x, r) / tabulate(r)
+}
+
+mu <- rbind(c(-1.5, 1), c(1.5, -1))
+r <- km_e_step(x, mu)
+
+km_m_step(x, r)
+```
+
+###
+
+The first centre jumps from $(-1.5, 1)$ to $(-0.79, -0.52)$, and the second from $(1.5, -1)$ to $(0.70, 0.47)$, each to the middle of the points it was given. Because every centre becomes the mean of its cluster, the method is called *K-means*.
+
+### Exercise 5
+
+K-means minimizes the *distortion*, $J = \sum_{n=1}^{N}\sum_{k=1}^{K} r_{nk}\|\mathbf{x}_n - \boldsymbol{\mu}_k\|^2$ (the book's (9.1)), the sum of the squared distances from each point to its assigned centre.
+
+Keep both functions. Add a third, `distortion()`, that takes `x`, `mu`, and `r` and returns $J$. Replace the line that prints the centres with code that shows $J$ twice: for the starting centres with the E step's assignments, and for the M step's new centres with the same assignments. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: k-means-clustering-5
+#| echo: false
+learnr2::question(
+  "K-means minimizes the distortion, J = sum over n and k of r_nk ||x_n - mu_k||^2 (the book's (9.1)), the sum of the squared distances from each point to its assigned centre. Keep both functions. Add a third, distortion(), that takes x, mu, and r and returns J. Replace the line that prints the centres with code that shows J twice: for the starting centres with the E step's assignments, and for the M step's new centres with the same assignments. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: k-means-clustering-5-answer
+#| echo: true
+km_e_step <- function(x, mu) {
+  dist2 <- sapply(1:nrow(mu), \(k) colSums((t(x) - mu[k, ])^2))
+  apply(dist2, 1, which.min)
+}
+
+km_m_step <- function(x, r) {
+  rowsum(x, r) / tabulate(r)
+}
+
+distortion <- function(x, mu, r) {
+  sum((x - mu[r, ])^2)
+}
+
+mu <- rbind(c(-1.5, 1), c(1.5, -1))
+r <- km_e_step(x, mu)
+
+c(E = distortion(x, mu, r), M = distortion(x, km_m_step(x, r), r))
+```
+
+###
+
+The M step cuts $J$ from 1086.86 to 324.08, because the mean of a set of points is the one point with the smallest total squared distance to them all. One centre at the origin would give a standardized pair of variables a $J$ of $2(N - 1) = 542$, so the starting centres were worse than no clustering at all.
+
+### Exercise 6
+
+Keep the three functions. Add a fourth, `k_means()`, that takes `x`, starting centres `mu`, and a number of `iterations`, runs that many E steps and M steps in turn, and returns a tibble with one row per step: the iteration, the step (`"E"` or `"M"`), and $J$ after that step. Replace the rest of the chunk with code that runs `k_means()` for 5 iterations from the two poor centres and saves the result as `history`. Print `history`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: k-means-clustering-6
+#| echo: false
+learnr2::question(
+  "Keep the three functions. Add a fourth, k_means(), that takes x, starting centres mu, and a number of iterations, runs that many E steps and M steps in turn, and returns a tibble with one row per step: the iteration, the step (\"E\" or \"M\"), and J after that step. Replace the rest of the chunk with code that runs k_means() for 5 iterations from the two poor centres and saves the result as history. Print history. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: k-means-clustering-6-answer
+#| echo: true
+km_e_step <- function(x, mu) {
+  dist2 <- sapply(1:nrow(mu), \(k) colSums((t(x) - mu[k, ])^2))
+  apply(dist2, 1, which.min)
+}
+
+km_m_step <- function(x, r) {
+  rowsum(x, r) / tabulate(r)
+}
+
+distortion <- function(x, mu, r) {
+  sum((x - mu[r, ])^2)
+}
+
+k_means <- function(x, mu, iterations) {
+  history <- tibble()
+  for (i in 1:iterations) {
+    r <- km_e_step(x, mu)
+    J_e <- distortion(x, mu, r)
+    mu <- km_m_step(x, r)
+    history <- bind_rows(history,
+                         tibble(iteration = i, step = c("E", "M"),
+                                J = c(J_e, distortion(x, mu, r))))
+  }
+  history
+}
+
+history <- k_means(x, rbind(c(-1.5, 1), c(1.5, -1)), 5)
+
+history
+```
+
+###
+
+$J$ falls from 1087 after the first E step to 80.7 after the second M step, then creeps down to 79.3 as a few points near the gap between the clumps change sides. Each step minimizes $J$ over either the assignments or the centres while the other stays fixed, so $J$ can never rise, and since 272 points can be assigned in only finitely many ways, the algorithm must stop.
+
+### Exercise 7
+
+Below the code that makes `history`, replace the line that prints it with a plot of $J$ against iteration, with the points colored by step and joined by a line. Place each E step half an iteration before the M step that follows it. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: k-means-clustering-7
+#| echo: false
+learnr2::question(
+  "Below the code that makes history, replace the line that prints it with a plot of J against iteration, with the points colored by step and joined by a line. Place each E step half an iteration before the M step that follows it. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: k-means-clustering-7-answer
+#| echo: true
+#| fig-alt: "Line chart of the distortion J, on the y-axis, against iteration from 0.5 to 5, on the x-axis, with E steps and M steps in two colors. J drops from about 1,100 to about 80 over the first two iterations and is flat after that."
+km_e_step <- function(x, mu) {
+  dist2 <- sapply(1:nrow(mu), \(k) colSums((t(x) - mu[k, ])^2))
+  apply(dist2, 1, which.min)
+}
+
+km_m_step <- function(x, r) {
+  rowsum(x, r) / tabulate(r)
+}
+
+distortion <- function(x, mu, r) {
+  sum((x - mu[r, ])^2)
+}
+
+k_means <- function(x, mu, iterations) {
+  history <- tibble()
+  for (i in 1:iterations) {
+    r <- km_e_step(x, mu)
+    J_e <- distortion(x, mu, r)
+    mu <- km_m_step(x, r)
+    history <- bind_rows(history,
+                         tibble(iteration = i, step = c("E", "M"),
+                                J = c(J_e, distortion(x, mu, r))))
+  }
+  history
+}
+
+history <- k_means(x, rbind(c(-1.5, 1), c(1.5, -1)), 5)
+
+history |>
+  mutate(iteration = iteration - (step == "E") / 2) |>
+  ggplot(aes(x = iteration, y = J)) +
+  geom_line() +
+  geom_point(aes(color = step))
+```
+
+###
+
+The curve drops steeply over the first two iterations and is flat after that, much like the book's plot of $J$ for its own run on these data. Every E step needs the distance from each of the $N$ points to each of the $K$ centres, and the book notes that this cost makes a direct implementation slow on large data sets.
+
+### Exercise 8
+
+Keep the four functions. Replace the rest of the chunk with code that runs R's `kmeans()` on `x` from the same two starting centres, using Lloyd's algorithm. Show its final centres, the size of each cluster, its total within-cluster sum of squares, and the number of iterations it took. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: k-means-clustering-8
+#| echo: false
+learnr2::question(
+  "Keep the four functions. Replace the rest of the chunk with code that runs R's kmeans() on x from the same two starting centres, using Lloyd's algorithm. Show its final centres, the size of each cluster, its total within-cluster sum of squares, and the number of iterations it took. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: k-means-clustering-8-answer
+#| echo: true
+km_e_step <- function(x, mu) {
+  dist2 <- sapply(1:nrow(mu), \(k) colSums((t(x) - mu[k, ])^2))
+  apply(dist2, 1, which.min)
+}
+
+km_m_step <- function(x, r) {
+  rowsum(x, r) / tabulate(r)
+}
+
+distortion <- function(x, mu, r) {
+  sum((x - mu[r, ])^2)
+}
+
+k_means <- function(x, mu, iterations) {
+  history <- tibble()
+  for (i in 1:iterations) {
+    r <- km_e_step(x, mu)
+    J_e <- distortion(x, mu, r)
+    mu <- km_m_step(x, r)
+    history <- bind_rows(history,
+                         tibble(iteration = i, step = c("E", "M"),
+                                J = c(J_e, distortion(x, mu, r))))
+  }
+  history
+}
+
+km <- kmeans(x, centers = rbind(c(-1.5, 1), c(1.5, -1)), algorithm = "Lloyd")
+
+list(centers = km$centers, sizes = km$size, J = km$tot.withinss,
+     iterations = km$iter)
+```
+
+###
+
+`kmeans()` stops at $J$ = 79.2834, the 79.3 that `k_means()` reached, with the 98 short eruptions in the first cluster and the 174 long ones in the second. Lloyd's algorithm is the one in the book, while R's default, Hartigan and Wong's, moves single points between clusters whenever that lowers $J$, and it often needs fewer passes.
+
+### Exercise 9
+
+The book warns that K-means can stop at a local minimum of $J$ rather than the lowest one, and suggests starting from $K$ data points chosen at random.
+
+Keep the four functions. Replace the rest of the chunk with code that sets the seed to 1 and runs `k_means()` with $K = 3$ from 10 random starts, each using 3 rows of `x` chosen at random as the starting centres, for 20 iterations. Save the 10 histories in one tibble, `runs`, with a column, `start`, that numbers them. Show $J$ after the last M step of each run. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: k-means-clustering-9
+#| echo: false
+learnr2::question(
+  "The book warns that K-means can stop at a local minimum of J rather than the lowest one, and suggests starting from K data points chosen at random. Keep the four functions. Replace the rest of the chunk with code that sets the seed to 1 and runs k_means() with K = 3 from 10 random starts, each using 3 rows of x chosen at random as the starting centres, for 20 iterations. Save the 10 histories in one tibble, runs, with a column, start, that numbers them. Show J after the last M step of each run. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: k-means-clustering-9-answer
+#| echo: true
+km_e_step <- function(x, mu) {
+  dist2 <- sapply(1:nrow(mu), \(k) colSums((t(x) - mu[k, ])^2))
+  apply(dist2, 1, which.min)
+}
+
+km_m_step <- function(x, r) {
+  rowsum(x, r) / tabulate(r)
+}
+
+distortion <- function(x, mu, r) {
+  sum((x - mu[r, ])^2)
+}
+
+k_means <- function(x, mu, iterations) {
+  history <- tibble()
+  for (i in 1:iterations) {
+    r <- km_e_step(x, mu)
+    J_e <- distortion(x, mu, r)
+    mu <- km_m_step(x, r)
+    history <- bind_rows(history,
+                         tibble(iteration = i, step = c("E", "M"),
+                                J = c(J_e, distortion(x, mu, r))))
+  }
+  history
+}
+
+set.seed(1)
+runs <- tibble(start = 1:10) |>
+  mutate(history = map(start, \(s) k_means(x, x[sample(nrow(x), 3), ], 20))) |>
+  unnest(history)
+
+runs |>
+  filter(iteration == 20, step == "M")
+```
+
+###
+
+Five of the runs end with $J$ near 56.1 and the other five near 64, so half of them stopped at a local minimum. Each run has three centres for two clumps, and the runs disagree about which clump to split.
+
+### Exercise 10
+
+Keep the four functions and the code that makes `runs`. Replace the table with code that sets the seed to 1 again and runs `kmeans()` on `x` with 3 centres and 10 random starts. Show its centres, the size of each cluster, and its total within-cluster sum of squares. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: k-means-clustering-10
+#| echo: false
+learnr2::question(
+  "Keep the four functions and the code that makes runs. Replace the table with code that sets the seed to 1 again and runs kmeans() on x with 3 centres and 10 random starts. Show its centres, the size of each cluster, and its total within-cluster sum of squares. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: k-means-clustering-10-answer
+#| echo: true
+km_e_step <- function(x, mu) {
+  dist2 <- sapply(1:nrow(mu), \(k) colSums((t(x) - mu[k, ])^2))
+  apply(dist2, 1, which.min)
+}
+
+km_m_step <- function(x, r) {
+  rowsum(x, r) / tabulate(r)
+}
+
+distortion <- function(x, mu, r) {
+  sum((x - mu[r, ])^2)
+}
+
+k_means <- function(x, mu, iterations) {
+  history <- tibble()
+  for (i in 1:iterations) {
+    r <- km_e_step(x, mu)
+    J_e <- distortion(x, mu, r)
+    mu <- km_m_step(x, r)
+    history <- bind_rows(history,
+                         tibble(iteration = i, step = c("E", "M"),
+                                J = c(J_e, distortion(x, mu, r))))
+  }
+  history
+}
+
+set.seed(1)
+runs <- tibble(start = 1:10) |>
+  mutate(history = map(start, \(s) k_means(x, x[sample(nrow(x), 3), ], 20))) |>
+  unnest(history)
+
+set.seed(1)
+km <- kmeans(x, centers = 3, nstart = 10)
+
+list(centers = km$centers, sizes = km$size, J = km$tot.withinss)
+```
+
+###
+
+With `nstart = 10`, `kmeans()` keeps the best of its 10 runs, $J$ = 56.11, which leaves the 97 short eruptions whole and splits the long ones into groups of 79 and 96. The runs that ended near 64 split the short eruptions instead, and since $J$ keeps falling as $K$ grows, it cannot tell you that these data hold two clusters.
+
+### Exercise 11
+
+Keep the four functions and `runs`. Replace the `kmeans()` code with a plot of $J$ after each M step against iteration, with one line for each start. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: k-means-clustering-11
+#| echo: false
+learnr2::question(
+  "Keep the four functions and runs. Replace the kmeans() code with a plot of J after each M step against iteration, with one line for each start. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: k-means-clustering-11-answer
+#| echo: true
+#| fig-alt: "Line chart of the distortion J after each M step, on the y-axis, against iteration from 1 to 20, on the x-axis, with one line for each of 10 random starts. One line starts near 280, the rest start below 90, and all of them flatten out within about a dozen iterations."
+km_e_step <- function(x, mu) {
+  dist2 <- sapply(1:nrow(mu), \(k) colSums((t(x) - mu[k, ])^2))
+  apply(dist2, 1, which.min)
+}
+
+km_m_step <- function(x, r) {
+  rowsum(x, r) / tabulate(r)
+}
+
+distortion <- function(x, mu, r) {
+  sum((x - mu[r, ])^2)
+}
+
+k_means <- function(x, mu, iterations) {
+  history <- tibble()
+  for (i in 1:iterations) {
+    r <- km_e_step(x, mu)
+    J_e <- distortion(x, mu, r)
+    mu <- km_m_step(x, r)
+    history <- bind_rows(history,
+                         tibble(iteration = i, step = c("E", "M"),
+                                J = c(J_e, distortion(x, mu, r))))
+  }
+  history
+}
+
+set.seed(1)
+runs <- tibble(start = 1:10) |>
+  mutate(history = map(start, \(s) k_means(x, x[sample(nrow(x), 3), ], 20))) |>
+  unnest(history)
+
+runs |>
+  filter(step == "M") |>
+  ggplot(aes(x = iteration, y = J, group = start)) +
+  geom_line()
+```
+
+###
+
+One run starts at 276 because all three of its random centres fell in the long clump, but a single iteration brings it down among the others. The lines then settle onto two levels, but the gap between them is hard to see on this scale.
+
+### Exercise 12
+
+Improve the plot. Put $J$ on a log scale, and color each line by whether its run ends with $J$ below 60. Put the legend below the plot and give it a minimal theme. Add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: k-means-clustering-12
+#| echo: false
+learnr2::question(
+  "Improve the plot. Put J on a log scale, and color each line by whether its run ends with J below 60. Put the legend below the plot and give it a minimal theme. Add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: k-means-clustering-12-answer
+#| echo: true
+#| fig-alt: "Line chart of the K-means distortion J after each M step, on a log scale, against iteration for 10 random starts with K = 3, colored by where each run ends. Every line falls at each step, but five runs level off near 64 while the other five reach the lower level near 56."
+km_e_step <- function(x, mu) {
+  dist2 <- sapply(1:nrow(mu), \(k) colSums((t(x) - mu[k, ])^2))
+  apply(dist2, 1, which.min)
+}
+
+km_m_step <- function(x, r) {
+  rowsum(x, r) / tabulate(r)
+}
+
+distortion <- function(x, mu, r) {
+  sum((x - mu[r, ])^2)
+}
+
+k_means <- function(x, mu, iterations) {
+  history <- tibble()
+  for (i in 1:iterations) {
+    r <- km_e_step(x, mu)
+    J_e <- distortion(x, mu, r)
+    mu <- km_m_step(x, r)
+    history <- bind_rows(history,
+                         tibble(iteration = i, step = c("E", "M"),
+                                J = c(J_e, distortion(x, mu, r))))
+  }
+  history
+}
+
+set.seed(1)
+runs <- tibble(start = 1:10) |>
+  mutate(history = map(start, \(s) k_means(x, x[sample(nrow(x), 3), ], 20))) |>
+  unnest(history)
+
+runs |>
+  filter(step == "M") |>
+  mutate(end = if_else(last(J) < 60, "Ends near 56", "Ends near 64"),
+         .by = start) |>
+  ggplot(aes(x = iteration, y = J, group = start, color = end)) +
+  geom_line() +
+  scale_y_log10() +
+  theme_minimal() +
+  theme(legend.position = "bottom") +
+  labs(
+    title = "K-means Distortion by Iteration, Ten Random Starts with K = 3",
+    subtitle = "Every run lowers J at each step, but half of them stop at a local minimum\nnear 64 instead of the lower one near 56",
+    x = "Iteration",
+    y = "Distortion J (log scale)",
+    color = NULL,
+    caption = "Source: Old Faithful geyser, 272 eruptions (R's faithful data)"
+  )
+```
+
+###
+
+The lowest of these runs, at 56.11, matches the answer `kmeans()` gave in Exercise 10, which is why it is standard practice to run K-means from many starts and keep the lowest $J$. K-means is also a cheap way to start a Gaussian mixture, whose EM algorithm needs more iterations and more computing per iteration.
+
+### Exercise 13
+
+Commit `analysis.qmd` with the message below, and push.
+
+```default
+Cluster the Old Faithful eruptions with K-means
+```
+
+In the bash Terminal, run `git log --oneline -3`. CP/CR.
+
+```{r}
+#| label: k-means-clustering-13
+#| echo: false
+learnr2::question(
+  "Commit analysis.qmd with the message below, and push. Cluster the Old Faithful eruptions with K-means In the bash Terminal, run git log --oneline -3. CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+4c7d2e9 (HEAD -> main, origin/main) Cluster the Old Faithful eruptions with K-means
+a81f3b0 Create analysis.qmd
+6e2b9c1 Initial commit
+```
+
+###
+
+K-means can also compress data: keep only the $K$ centres and, for each point, the label of its nearest centre, a scheme called *vector quantization*. The book's 240 by 180 pixel image takes 1,036,800 bits at 24 bits a pixel, but only 43,248 bits with a palette of $K = 2$ colors, 4.2% as many.
+
+## Mixtures of Gaussians and EM
+
+A *Gaussian mixture* is a weighted sum of $K$ Gaussian densities, $p(\mathbf{x}) = \sum_{k=1}^{K} \pi_k \mathcal{N}(\mathbf{x} \mid \boldsymbol{\mu}_k, \boldsymbol{\Sigma}_k)$ (the book's (9.7)), whose *mixing coefficients* $\pi_k$ lie between 0 and 1 and sum to 1. You will fit one with two components to the same standardized eruptions, by maximum likelihood, with the EM algorithm.
+
+### Exercise 1
+
+Start a new chunk. Write a function, `gauss()`, that takes `x`, a mean vector `mu`, and a covariance matrix `Sigma`, and returns the Gaussian density at each row of `x`. Show the first six densities for mean $(0, 0)$ and the identity covariance matrix, next to those from `dmvnorm()` in **mclust**. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: mixtures-of-gaussians-and-em-1
+#| echo: false
+learnr2::question(
+  "Start a new chunk. Write a function, gauss(), that takes x, a mean vector mu, and a covariance matrix Sigma, and returns the Gaussian density at each row of x. Show the first six densities for mean (0, 0) and the identity covariance matrix, next to those from dmvnorm() in mclust. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: mixtures-of-gaussians-and-em-1-answer
+#| echo: true
+gauss <- function(x, mu, Sigma) {
+  d <- sweep(x, 2, mu)
+  exp(-rowSums((d %*% solve(Sigma)) * d) / 2) / sqrt(det(2 * pi * Sigma))
+}
+
+tibble(ours = gauss(x, c(0, 0), diag(2)),
+       mclust = dmvnorm(x, c(0, 0), diag(2))) |>
+  head()
+```
+
+###
+
+The two columns agree, from 0.133 for the first eruption on. A Gaussian's density decays exponentially with half the squared distance $(\mathbf{x} - \boldsymbol{\mu})^{\mathrm{T}} \boldsymbol{\Sigma}^{-1} (\mathbf{x} - \boldsymbol{\mu})$, which measures distance in units of the spread, and dividing by $\sqrt{|2\pi\boldsymbol{\Sigma}|}$ makes it integrate to 1.
+
+### Exercise 2
+
+Behind each point is a latent variable $\mathbf{z}$ that names the component that produced it, with $p(z_k = 1) = \pi_k$. Bayes' theorem then gives the probability that component $k$ produced $\mathbf{x}_n$, its *responsibility*, $\gamma(z_{nk}) = \pi_k \mathcal{N}(\mathbf{x}_n \mid \boldsymbol{\mu}_k, \boldsymbol{\Sigma}_k) / \sum_j \pi_j \mathcal{N}(\mathbf{x}_n \mid \boldsymbol{\mu}_j, \boldsymbol{\Sigma}_j)$ (the book's (9.23)).
+
+Keep `gauss()`. Add a function, `weighted_densities()`, that takes `x` and a list, `par`, of parameters, with elements `pi`, `mu` (a list of mean vectors), and `Sigma` (a list of covariance matrices). It returns a matrix of $\pi_k \mathcal{N}(\mathbf{x}_n \mid \boldsymbol{\mu}_k, \boldsymbol{\Sigma}_k)$, with one row per point and one column per component. Add `e_step()`, which turns that matrix into responsibilities. Replace the table with code that sets `par` to starting values, with means at the two poor centres from the K-means topic, $(-1.5, 1)$ and $(1.5, -1)$, identity covariance matrices, and $\pi_1 = \pi_2 = 0.5$. Print the first six rows of the responsibilities. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: mixtures-of-gaussians-and-em-2
+#| echo: false
+learnr2::question(
+  "Behind each point is a latent variable z that names the component that produced it, with p(z_k = 1) = pi_k. Bayes' theorem then gives the probability that component k produced x_n, its responsibility, gamma(z_nk) = pi_k N(x_n | mu_k, Sigma_k) / sum over j of pi_j N(x_n | mu_j, Sigma_j) (the book's (9.23)). Keep gauss(). Add a function, weighted_densities(), that takes x and a list, par, of parameters, with elements pi, mu (a list of mean vectors), and Sigma (a list of covariance matrices). It returns a matrix of pi_k N(x_n | mu_k, Sigma_k), with one row per point and one column per component. Add e_step(), which turns that matrix into responsibilities. Replace the table with code that sets par to starting values, with means at the two poor centres from the K-means topic, (-1.5, 1) and (1.5, -1), identity covariance matrices, and pi_1 = pi_2 = 0.5. Print the first six rows of the responsibilities. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: mixtures-of-gaussians-and-em-2-answer
+#| echo: true
+gauss <- function(x, mu, Sigma) {
+  d <- sweep(x, 2, mu)
+  exp(-rowSums((d %*% solve(Sigma)) * d) / 2) / sqrt(det(2 * pi * Sigma))
+}
+
+weighted_densities <- function(x, par) {
+  sapply(seq_along(par$pi),
+         \(k) par$pi[k] * gauss(x, par$mu[[k]], par$Sigma[[k]]))
+}
+
+e_step <- function(x, par) {
+  p <- weighted_densities(x, par)
+  p / rowSums(p)
+}
+
+par <- list(pi = c(0.5, 0.5),
+            mu = list(c(-1.5, 1), c(1.5, -1)),
+            Sigma = list(diag(2), diag(2)))
+
+head(e_step(x, par))
+```
+
+###
+
+Each row sums to 1: the first eruption is 71% the first component's and 29% the second's. At these starting values no eruption gets as much as 0.99 from either component, and 239 of the 272 get less than 0.9, where K-means would have given each point wholly to one cluster.
+
+### Exercise 3
+
+The log likelihood of the mixture is $\ln p(\mathbf{X} \mid \boldsymbol{\pi}, \boldsymbol{\mu}, \boldsymbol{\Sigma}) = \sum_{n=1}^{N} \ln \sum_{k=1}^{K} \pi_k \mathcal{N}(\mathbf{x}_n \mid \boldsymbol{\mu}_k, \boldsymbol{\Sigma}_k)$ (the book's (9.14)).
+
+Keep the three functions. Add `log_lik()`, which takes `x` and `par` and returns the log likelihood. Replace the line that prints the responsibilities with code that shows two log likelihoods: the mixture's, at the starting values, and that of a single Gaussian fitted to `x` by maximum likelihood. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: mixtures-of-gaussians-and-em-3
+#| echo: false
+learnr2::question(
+  "The log likelihood of the mixture is ln p(X | pi, mu, Sigma) = sum over n of ln (sum over k of pi_k N(x_n | mu_k, Sigma_k)) (the book's (9.14)). Keep the three functions. Add log_lik(), which takes x and par and returns the log likelihood. Replace the line that prints the responsibilities with code that shows two log likelihoods: the mixture's, at the starting values, and that of a single Gaussian fitted to x by maximum likelihood. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: mixtures-of-gaussians-and-em-3-answer
+#| echo: true
+gauss <- function(x, mu, Sigma) {
+  d <- sweep(x, 2, mu)
+  exp(-rowSums((d %*% solve(Sigma)) * d) / 2) / sqrt(det(2 * pi * Sigma))
+}
+
+weighted_densities <- function(x, par) {
+  sapply(seq_along(par$pi),
+         \(k) par$pi[k] * gauss(x, par$mu[[k]], par$Sigma[[k]]))
+}
+
+e_step <- function(x, par) {
+  p <- weighted_densities(x, par)
+  p / rowSums(p)
+}
+
+log_lik <- function(x, par) {
+  sum(log(rowSums(weighted_densities(x, par))))
+}
+
+par <- list(pi = c(0.5, 0.5),
+            mu = list(c(-1.5, 1), c(1.5, -1)),
+            Sigma = list(diag(2), diag(2)))
+
+c(mixture = log_lik(x, par),
+  one_gaussian = sum(log(gauss(x, colMeans(x), cov(x) * 271 / 272))))
+```
+
+###
+
+At its starting values the mixture's log likelihood, -1149.41, is far below the single Gaussian's -543.99. The sum over components sits inside the logarithm, so setting the derivatives to zero gives no closed-form answer, unlike the sample mean and covariance that fit a single Gaussian.
+
+### Exercise 4
+
+Keep the four functions. Replace the rest of the chunk with a table of the log likelihood of a mixture whose first component has its mean on the first eruption, `x[1, ]`, and covariance $\sigma^2 \mathbf{I}$, and whose second component has mean $(0, 0)$ and covariance `cov(x)`, with $\pi_1 = \pi_2 = 0.5$. Show it for $\log_{10} \sigma$ = 0, -1, -2, -5, -10, -20, -40, and -80. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: mixtures-of-gaussians-and-em-4
+#| echo: false
+learnr2::question(
+  "Keep the four functions. Replace the rest of the chunk with a table of the log likelihood of a mixture whose first component has its mean on the first eruption, x[1, ], and covariance sigma^2 I, and whose second component has mean (0, 0) and covariance cov(x), with pi_1 = pi_2 = 0.5. Show it for log10 sigma = 0, -1, -2, -5, -10, -20, -40, and -80. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: mixtures-of-gaussians-and-em-4-answer
+#| echo: true
+gauss <- function(x, mu, Sigma) {
+  d <- sweep(x, 2, mu)
+  exp(-rowSums((d %*% solve(Sigma)) * d) / 2) / sqrt(det(2 * pi * Sigma))
+}
+
+weighted_densities <- function(x, par) {
+  sapply(seq_along(par$pi),
+         \(k) par$pi[k] * gauss(x, par$mu[[k]], par$Sigma[[k]]))
+}
+
+e_step <- function(x, par) {
+  p <- weighted_densities(x, par)
+  p / rowSums(p)
+}
+
+log_lik <- function(x, par) {
+  sum(log(rowSums(weighted_densities(x, par))))
+}
+
+tibble(log10_sigma = -c(0, 1, 2, 5, 10, 20, 40, 80)) |>
+  mutate(log_lik = map_dbl(log10_sigma, \(s) {
+    log_lik(x, list(pi = c(0.5, 0.5),
+                    mu = list(x[1, ], c(0, 0)),
+                    Sigma = list((10^s)^2 * diag(2), cov(x))))
+  }))
+```
+
+###
+
+Once the first component has shrunk onto its one eruption, each tenfold cut in $\sigma$ adds $2 \ln 10 = 4.6$ to the log likelihood, without limit, and at $\sigma = 10^{-80}$ the total, -364, is far above the single Gaussian's -544. Maximizing a Gaussian mixture's likelihood is therefore an ill-posed problem: in practice you look for a sensible local maximum and guard against such collapses, and the Bayesian treatment of Chapter 10 removes them.
+
+### Exercise 5
+
+The *M step* re-estimates each component from all the points, weighted by their responsibilities. With $N_k = \sum_n \gamma(z_{nk})$, the new values are $\boldsymbol{\mu}_k = \frac{1}{N_k}\sum_n \gamma(z_{nk})\mathbf{x}_n$, then $\boldsymbol{\Sigma}_k = \frac{1}{N_k}\sum_n \gamma(z_{nk})(\mathbf{x}_n - \boldsymbol{\mu}_k)(\mathbf{x}_n - \boldsymbol{\mu}_k)^{\mathrm{T}}$ with the new means, and $\pi_k = N_k / N$ (the book's (9.24) to (9.27)).
+
+Keep the four functions. Add `m_step()`, which takes `x` and a matrix of responsibilities and returns a new `par`. Replace the table with code that sets `par` to the starting values again, runs one E step and one M step from them, and prints the new parameters. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: mixtures-of-gaussians-and-em-5
+#| echo: false
+learnr2::question(
+  "The M step re-estimates each component from all the points, weighted by their responsibilities. With N_k = sum over n of gamma(z_nk), the new values are mu_k = (1/N_k) sum over n of gamma(z_nk) x_n, then Sigma_k = (1/N_k) sum over n of gamma(z_nk) (x_n - mu_k)(x_n - mu_k)^T with the new means, and pi_k = N_k / N (the book's (9.24) to (9.27)). Keep the four functions. Add m_step(), which takes x and a matrix of responsibilities and returns a new par. Replace the table with code that sets par to the starting values again, runs one E step and one M step from them, and prints the new parameters. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: mixtures-of-gaussians-and-em-5-answer
+#| echo: true
+gauss <- function(x, mu, Sigma) {
+  d <- sweep(x, 2, mu)
+  exp(-rowSums((d %*% solve(Sigma)) * d) / 2) / sqrt(det(2 * pi * Sigma))
+}
+
+weighted_densities <- function(x, par) {
+  sapply(seq_along(par$pi),
+         \(k) par$pi[k] * gauss(x, par$mu[[k]], par$Sigma[[k]]))
+}
+
+e_step <- function(x, par) {
+  p <- weighted_densities(x, par)
+  p / rowSums(p)
+}
+
+log_lik <- function(x, par) {
+  sum(log(rowSums(weighted_densities(x, par))))
+}
+
+m_step <- function(x, gamma) {
+  N_k <- colSums(gamma)
+  mu <- map(1:ncol(gamma), \(k) colSums(gamma[, k] * x) / N_k[k])
+  Sigma <- map(1:ncol(gamma), \(k) {
+    d <- sweep(x, 2, mu[[k]])
+    crossprod(d * gamma[, k], d) / N_k[k]
+  })
+  list(pi = N_k / nrow(x), mu = mu, Sigma = Sigma)
+}
+
+par <- list(pi = c(0.5, 0.5),
+            mu = list(c(-1.5, 1), c(1.5, -1)),
+            Sigma = list(diag(2), diag(2)))
+
+m_step(x, e_step(x, par))
+```
+
+###
+
+The two components take effective numbers of points, $N_k$, of 135.0 and 137.0, so both mixing coefficients stay near 0.5, and both means move in close to the centre of the data, with wide covariances stretched along the diagonal. Every eruption counts toward every new mean, weighted by its responsibility, where K-means would average only the points assigned to each centre.
+
+### Exercise 6
+
+EM alternates the two steps: the E step computes responsibilities from the current parameters, and the M step re-estimates the parameters from those responsibilities.
+
+Keep the five functions. Add `em()`, which takes `x`, a starting `par`, and a number of `iterations`, runs that many E and M steps, and returns the final parameters together with `log_lik`, the log likelihood before the first iteration and after each one. Replace the rest of the chunk with code that runs `em()` from the starting values for 20 iterations, saved as `fit`. Print `fit$log_lik`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: mixtures-of-gaussians-and-em-6
+#| echo: false
+learnr2::question(
+  "EM alternates the two steps: the E step computes responsibilities from the current parameters, and the M step re-estimates the parameters from those responsibilities. Keep the five functions. Add em(), which takes x, a starting par, and a number of iterations, runs that many E and M steps, and returns the final parameters together with log_lik, the log likelihood before the first iteration and after each one. Replace the rest of the chunk with code that runs em() from the starting values for 20 iterations, saved as fit. Print fit$log_lik. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: mixtures-of-gaussians-and-em-6-answer
+#| echo: true
+gauss <- function(x, mu, Sigma) {
+  d <- sweep(x, 2, mu)
+  exp(-rowSums((d %*% solve(Sigma)) * d) / 2) / sqrt(det(2 * pi * Sigma))
+}
+
+weighted_densities <- function(x, par) {
+  sapply(seq_along(par$pi),
+         \(k) par$pi[k] * gauss(x, par$mu[[k]], par$Sigma[[k]]))
+}
+
+e_step <- function(x, par) {
+  p <- weighted_densities(x, par)
+  p / rowSums(p)
+}
+
+log_lik <- function(x, par) {
+  sum(log(rowSums(weighted_densities(x, par))))
+}
+
+m_step <- function(x, gamma) {
+  N_k <- colSums(gamma)
+  mu <- map(1:ncol(gamma), \(k) colSums(gamma[, k] * x) / N_k[k])
+  Sigma <- map(1:ncol(gamma), \(k) {
+    d <- sweep(x, 2, mu[[k]])
+    crossprod(d * gamma[, k], d) / N_k[k]
+  })
+  list(pi = N_k / nrow(x), mu = mu, Sigma = Sigma)
+}
+
+em <- function(x, par, iterations) {
+  ll <- log_lik(x, par)
+  for (i in 1:iterations) {
+    par <- m_step(x, e_step(x, par))
+    ll <- c(ll, log_lik(x, par))
+  }
+  c(par, list(log_lik = ll))
+}
+
+par <- list(pi = c(0.5, 0.5),
+            mu = list(c(-1.5, 1), c(1.5, -1)),
+            Sigma = list(diag(2), diag(2)))
+fit <- em(x, par, 20)
+
+fit$log_lik
+```
+
+###
+
+The log likelihood rises at every iteration, from -1149.41 to -384.4589, but it is still 1.4 short of that after 11 iterations, where K-means settled in about 4. Section 9.4 of the book proves that no E step or M step can lower it, a property that dates back to the paper that named the algorithm, by Dempster, Laird, and Rubin in 1977.
+
+### Exercise 7
+
+Below the code that makes `fit`, replace the line that prints the log likelihoods with a plot of them against iteration, from 0 to 20. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: mixtures-of-gaussians-and-em-7
+#| echo: false
+learnr2::question(
+  "Below the code that makes fit, replace the line that prints the log likelihoods with a plot of them against iteration, from 0 to 20. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: mixtures-of-gaussians-and-em-7-answer
+#| echo: true
+#| fig-alt: "Line chart of the log likelihood, on the y-axis, against EM iteration from 0 to 20, on the x-axis. It jumps from about -1,150 to about -540 at the first iteration, climbs slowly to about -385 by iteration 12, and is flat after that."
+gauss <- function(x, mu, Sigma) {
+  d <- sweep(x, 2, mu)
+  exp(-rowSums((d %*% solve(Sigma)) * d) / 2) / sqrt(det(2 * pi * Sigma))
+}
+
+weighted_densities <- function(x, par) {
+  sapply(seq_along(par$pi),
+         \(k) par$pi[k] * gauss(x, par$mu[[k]], par$Sigma[[k]]))
+}
+
+e_step <- function(x, par) {
+  p <- weighted_densities(x, par)
+  p / rowSums(p)
+}
+
+log_lik <- function(x, par) {
+  sum(log(rowSums(weighted_densities(x, par))))
+}
+
+m_step <- function(x, gamma) {
+  N_k <- colSums(gamma)
+  mu <- map(1:ncol(gamma), \(k) colSums(gamma[, k] * x) / N_k[k])
+  Sigma <- map(1:ncol(gamma), \(k) {
+    d <- sweep(x, 2, mu[[k]])
+    crossprod(d * gamma[, k], d) / N_k[k]
+  })
+  list(pi = N_k / nrow(x), mu = mu, Sigma = Sigma)
+}
+
+em <- function(x, par, iterations) {
+  ll <- log_lik(x, par)
+  for (i in 1:iterations) {
+    par <- m_step(x, e_step(x, par))
+    ll <- c(ll, log_lik(x, par))
+  }
+  c(par, list(log_lik = ll))
+}
+
+par <- list(pi = c(0.5, 0.5),
+            mu = list(c(-1.5, 1), c(1.5, -1)),
+            Sigma = list(diag(2), diag(2)))
+fit <- em(x, par, 20)
+
+tibble(iteration = 0:20, log_lik = fit$log_lik) |>
+  ggplot(aes(x = iteration, y = log_lik)) +
+  geom_line() +
+  geom_point()
+```
+
+###
+
+After the first jump, the curve climbs steadily for about ten iterations while the two means travel out from near the centre of the data to the middle of the two clumps. EM, like K-means, stops at a stationary point that may be only a local maximum, so it too is often run from several starts.
+
+### Exercise 8
+
+Keep the six functions and `fit`. Replace the plot with code that fits the same model with `Mclust()` from **mclust**, with two components and unrestricted covariance matrices (`modelNames = "VVV"`), and shows its log likelihood, mixing coefficients, and means. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: mixtures-of-gaussians-and-em-8
+#| echo: false
+learnr2::question(
+  "Keep the six functions and fit. Replace the plot with code that fits the same model with Mclust() from mclust, with two components and unrestricted covariance matrices (modelNames = \"VVV\"), and shows its log likelihood, mixing coefficients, and means. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: mixtures-of-gaussians-and-em-8-answer
+#| echo: true
+gauss <- function(x, mu, Sigma) {
+  d <- sweep(x, 2, mu)
+  exp(-rowSums((d %*% solve(Sigma)) * d) / 2) / sqrt(det(2 * pi * Sigma))
+}
+
+weighted_densities <- function(x, par) {
+  sapply(seq_along(par$pi),
+         \(k) par$pi[k] * gauss(x, par$mu[[k]], par$Sigma[[k]]))
+}
+
+e_step <- function(x, par) {
+  p <- weighted_densities(x, par)
+  p / rowSums(p)
+}
+
+log_lik <- function(x, par) {
+  sum(log(rowSums(weighted_densities(x, par))))
+}
+
+m_step <- function(x, gamma) {
+  N_k <- colSums(gamma)
+  mu <- map(1:ncol(gamma), \(k) colSums(gamma[, k] * x) / N_k[k])
+  Sigma <- map(1:ncol(gamma), \(k) {
+    d <- sweep(x, 2, mu[[k]])
+    crossprod(d * gamma[, k], d) / N_k[k]
+  })
+  list(pi = N_k / nrow(x), mu = mu, Sigma = Sigma)
+}
+
+em <- function(x, par, iterations) {
+  ll <- log_lik(x, par)
+  for (i in 1:iterations) {
+    par <- m_step(x, e_step(x, par))
+    ll <- c(ll, log_lik(x, par))
+  }
+  c(par, list(log_lik = ll))
+}
+
+par <- list(pi = c(0.5, 0.5),
+            mu = list(c(-1.5, 1), c(1.5, -1)),
+            Sigma = list(diag(2), diag(2)))
+fit <- em(x, par, 20)
+
+m <- Mclust(x, G = 2, modelNames = "VVV")
+
+list(log_lik = m$loglik, pi = m$parameters$pro, mu = m$parameters$mean)
+```
+
+###
+
+`Mclust()` reaches the same log likelihood, -384.459, but its first component is the long eruptions, 64% of the total, while `em()` numbered the short ones first. A mixture of $K$ components has $K!$ relabelled versions that give exactly the same density, so a component's number carries no meaning, a property the book discusses as *identifiability*.
+
+### Exercise 9
+
+Keep the six functions and `fit`. Replace the **mclust** code with code that saves the final responsibilities as `gamma` and runs `kmeans()` on `x` from the two poor starting centres, saved as `km`. Show a table that counts the eruptions by K-means cluster and by the component with the larger responsibility. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: mixtures-of-gaussians-and-em-9
+#| echo: false
+learnr2::question(
+  "Keep the six functions and fit. Replace the mclust code with code that saves the final responsibilities as gamma and runs kmeans() on x from the two poor starting centres, saved as km. Show a table that counts the eruptions by K-means cluster and by the component with the larger responsibility. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: mixtures-of-gaussians-and-em-9-answer
+#| echo: true
+gauss <- function(x, mu, Sigma) {
+  d <- sweep(x, 2, mu)
+  exp(-rowSums((d %*% solve(Sigma)) * d) / 2) / sqrt(det(2 * pi * Sigma))
+}
+
+weighted_densities <- function(x, par) {
+  sapply(seq_along(par$pi),
+         \(k) par$pi[k] * gauss(x, par$mu[[k]], par$Sigma[[k]]))
+}
+
+e_step <- function(x, par) {
+  p <- weighted_densities(x, par)
+  p / rowSums(p)
+}
+
+log_lik <- function(x, par) {
+  sum(log(rowSums(weighted_densities(x, par))))
+}
+
+m_step <- function(x, gamma) {
+  N_k <- colSums(gamma)
+  mu <- map(1:ncol(gamma), \(k) colSums(gamma[, k] * x) / N_k[k])
+  Sigma <- map(1:ncol(gamma), \(k) {
+    d <- sweep(x, 2, mu[[k]])
+    crossprod(d * gamma[, k], d) / N_k[k]
+  })
+  list(pi = N_k / nrow(x), mu = mu, Sigma = Sigma)
+}
+
+em <- function(x, par, iterations) {
+  ll <- log_lik(x, par)
+  for (i in 1:iterations) {
+    par <- m_step(x, e_step(x, par))
+    ll <- c(ll, log_lik(x, par))
+  }
+  c(par, list(log_lik = ll))
+}
+
+par <- list(pi = c(0.5, 0.5),
+            mu = list(c(-1.5, 1), c(1.5, -1)),
+            Sigma = list(diag(2), diag(2)))
+fit <- em(x, par, 20)
+
+gamma <- e_step(x, fit)
+km <- kmeans(x, centers = rbind(c(-1.5, 1), c(1.5, -1)))
+
+table(kmeans = km$cluster, em = apply(gamma, 1, which.max))
+```
+
+###
+
+K-means and EM agree on 271 of the 272 eruptions, so the hard and the soft method find the same two groups. Left to choose the number of components itself, by a score called BIC, `Mclust()` picks three for these data, splitting the long eruptions in two much as K-means did with $K = 3$.
+
+### Exercise 10
+
+Keep everything that makes `gamma` and `km`. Replace the table with one that lists the eruptions on which the two methods disagree, or for which neither component's responsibility reaches 0.99. Show each one's row number, its original `eruptions` and `waiting`, its two responsibilities, and its K-means cluster. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: mixtures-of-gaussians-and-em-10
+#| echo: false
+learnr2::question(
+  "Keep everything that makes gamma and km. Replace the table with one that lists the eruptions on which the two methods disagree, or for which neither component's responsibility reaches 0.99. Show each one's row number, its original eruptions and waiting, its two responsibilities, and its K-means cluster. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: mixtures-of-gaussians-and-em-10-answer
+#| echo: true
+gauss <- function(x, mu, Sigma) {
+  d <- sweep(x, 2, mu)
+  exp(-rowSums((d %*% solve(Sigma)) * d) / 2) / sqrt(det(2 * pi * Sigma))
+}
+
+weighted_densities <- function(x, par) {
+  sapply(seq_along(par$pi),
+         \(k) par$pi[k] * gauss(x, par$mu[[k]], par$Sigma[[k]]))
+}
+
+e_step <- function(x, par) {
+  p <- weighted_densities(x, par)
+  p / rowSums(p)
+}
+
+log_lik <- function(x, par) {
+  sum(log(rowSums(weighted_densities(x, par))))
+}
+
+m_step <- function(x, gamma) {
+  N_k <- colSums(gamma)
+  mu <- map(1:ncol(gamma), \(k) colSums(gamma[, k] * x) / N_k[k])
+  Sigma <- map(1:ncol(gamma), \(k) {
+    d <- sweep(x, 2, mu[[k]])
+    crossprod(d * gamma[, k], d) / N_k[k]
+  })
+  list(pi = N_k / nrow(x), mu = mu, Sigma = Sigma)
+}
+
+em <- function(x, par, iterations) {
+  ll <- log_lik(x, par)
+  for (i in 1:iterations) {
+    par <- m_step(x, e_step(x, par))
+    ll <- c(ll, log_lik(x, par))
+  }
+  c(par, list(log_lik = ll))
+}
+
+par <- list(pi = c(0.5, 0.5),
+            mu = list(c(-1.5, 1), c(1.5, -1)),
+            Sigma = list(diag(2), diag(2)))
+fit <- em(x, par, 20)
+
+gamma <- e_step(x, fit)
+km <- kmeans(x, centers = rbind(c(-1.5, 1), c(1.5, -1)))
+
+as_tibble(faithful) |>
+  mutate(row = row_number(), short = gamma[, 1], long = gamma[, 2],
+         kmeans = km$cluster, .before = 1) |>
+  filter(pmax(short, long) < 0.99 | (long > 0.5) != (kmeans == 2))
+```
+
+###
+
+Only eruption 244, 2.9 minutes long and followed by a 63-minute wait, is in real doubt, at 80% short, while eruption 215, which K-means puts with the short eruptions, is all but certainly long under EM. Measured against each component's own spread, its length lies 2.1 standard deviations from the long component's mean but 5.3 from the short one's, while K-means, which uses plain distance, finds the two centres almost equally far away.
+
+### Exercise 11
+
+The book recovers K-means as a limit of EM: give every component the same covariance $\epsilon \mathbf{I}$ and let $\epsilon \to 0$, and each point's responsibility goes to 1 for the nearest mean and to 0 for the rest (the book's (9.42)).
+
+Keep everything that makes `gamma` and `km`. Replace the table with one that shows eruption 215's responsibilities under a mixture whose means are the K-means centres, with equal mixing coefficients and covariance $\epsilon \mathbf{I}$ for both components, for $\epsilon$ = 1, 0.1, and 0.01. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: mixtures-of-gaussians-and-em-11
+#| echo: false
+learnr2::question(
+  "The book recovers K-means as a limit of EM: give every component the same covariance epsilon I and let epsilon go to 0, and each point's responsibility goes to 1 for the nearest mean and to 0 for the rest (the book's (9.42)). Keep everything that makes gamma and km. Replace the table with one that shows eruption 215's responsibilities under a mixture whose means are the K-means centres, with equal mixing coefficients and covariance epsilon I for both components, for epsilon = 1, 0.1, and 0.01. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: mixtures-of-gaussians-and-em-11-answer
+#| echo: true
+gauss <- function(x, mu, Sigma) {
+  d <- sweep(x, 2, mu)
+  exp(-rowSums((d %*% solve(Sigma)) * d) / 2) / sqrt(det(2 * pi * Sigma))
+}
+
+weighted_densities <- function(x, par) {
+  sapply(seq_along(par$pi),
+         \(k) par$pi[k] * gauss(x, par$mu[[k]], par$Sigma[[k]]))
+}
+
+e_step <- function(x, par) {
+  p <- weighted_densities(x, par)
+  p / rowSums(p)
+}
+
+log_lik <- function(x, par) {
+  sum(log(rowSums(weighted_densities(x, par))))
+}
+
+m_step <- function(x, gamma) {
+  N_k <- colSums(gamma)
+  mu <- map(1:ncol(gamma), \(k) colSums(gamma[, k] * x) / N_k[k])
+  Sigma <- map(1:ncol(gamma), \(k) {
+    d <- sweep(x, 2, mu[[k]])
+    crossprod(d * gamma[, k], d) / N_k[k]
+  })
+  list(pi = N_k / nrow(x), mu = mu, Sigma = Sigma)
+}
+
+em <- function(x, par, iterations) {
+  ll <- log_lik(x, par)
+  for (i in 1:iterations) {
+    par <- m_step(x, e_step(x, par))
+    ll <- c(ll, log_lik(x, par))
+  }
+  c(par, list(log_lik = ll))
+}
+
+par <- list(pi = c(0.5, 0.5),
+            mu = list(c(-1.5, 1), c(1.5, -1)),
+            Sigma = list(diag(2), diag(2)))
+fit <- em(x, par, 20)
+
+gamma <- e_step(x, fit)
+km <- kmeans(x, centers = rbind(c(-1.5, 1), c(1.5, -1)))
+
+tibble(epsilon = c(1, 0.1, 0.01)) |>
+  mutate(short = map_dbl(epsilon, \(e) {
+    e_step(x, list(pi = c(0.5, 0.5),
+                   mu = list(km$centers[1, ], km$centers[2, ]),
+                   Sigma = list(e * diag(2), e * diag(2))))[215, 1]
+  }),
+  long = 1 - short)
+```
+
+###
+
+As $\epsilon$ shrinks, eruption 215 goes from a near tie, 51% short, to 98.5% short, the hard assignment that K-means gave it. The fitted mixture reverses that verdict because each of its components has a covariance matrix of its own, which K-means, estimating only means, cannot learn.
+
+### Exercise 12
+
+Keep everything that makes `gamma` and `km`. Replace the table with a scatterplot of `x`, as in the K-means topic, with each point colored by its responsibility for the long-eruption component. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: mixtures-of-gaussians-and-em-12
+#| echo: false
+learnr2::question(
+  "Keep everything that makes gamma and km. Replace the table with a scatterplot of x, as in the K-means topic, with each point colored by its responsibility for the long-eruption component. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: mixtures-of-gaussians-and-em-12-answer
+#| echo: true
+#| fig-alt: "Scatterplot of standardized waiting time against standardized eruption length, with each point colored by its responsibility for the long-eruption component on a scale from dark to light blue. The lower-left clump is dark, the upper-right clump is light, and almost no point has a color in between."
+gauss <- function(x, mu, Sigma) {
+  d <- sweep(x, 2, mu)
+  exp(-rowSums((d %*% solve(Sigma)) * d) / 2) / sqrt(det(2 * pi * Sigma))
+}
+
+weighted_densities <- function(x, par) {
+  sapply(seq_along(par$pi),
+         \(k) par$pi[k] * gauss(x, par$mu[[k]], par$Sigma[[k]]))
+}
+
+e_step <- function(x, par) {
+  p <- weighted_densities(x, par)
+  p / rowSums(p)
+}
+
+log_lik <- function(x, par) {
+  sum(log(rowSums(weighted_densities(x, par))))
+}
+
+m_step <- function(x, gamma) {
+  N_k <- colSums(gamma)
+  mu <- map(1:ncol(gamma), \(k) colSums(gamma[, k] * x) / N_k[k])
+  Sigma <- map(1:ncol(gamma), \(k) {
+    d <- sweep(x, 2, mu[[k]])
+    crossprod(d * gamma[, k], d) / N_k[k]
+  })
+  list(pi = N_k / nrow(x), mu = mu, Sigma = Sigma)
+}
+
+em <- function(x, par, iterations) {
+  ll <- log_lik(x, par)
+  for (i in 1:iterations) {
+    par <- m_step(x, e_step(x, par))
+    ll <- c(ll, log_lik(x, par))
+  }
+  c(par, list(log_lik = ll))
+}
+
+par <- list(pi = c(0.5, 0.5),
+            mu = list(c(-1.5, 1), c(1.5, -1)),
+            Sigma = list(diag(2), diag(2)))
+fit <- em(x, par, 20)
+
+gamma <- e_step(x, fit)
+km <- kmeans(x, centers = rbind(c(-1.5, 1), c(1.5, -1)))
+
+as_tibble(x) |>
+  mutate(long = gamma[, 2]) |>
+  ggplot(aes(x = eruptions, y = waiting, color = long)) +
+  geom_point()
+```
+
+###
+
+Almost every point takes one of the two end colors, since 270 of the 272 eruptions have a responsibility above 0.99 for one component or the other. The book draws such plots with red and blue ink mixed in proportion to the responsibilities, so that a point in doubt comes out purple.
+
+### Exercise 13
+
+Improve the plot. Color the points on a scale from blue, for the short-eruption component, to red, for the long one, with the legend in percent. Circle the eruption on which K-means and EM disagree. Give it a minimal theme. Add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: mixtures-of-gaussians-and-em-13
+#| echo: false
+learnr2::question(
+  "Improve the plot. Color the points on a scale from blue, for the short-eruption component, to red, for the long one, with the legend in percent. Circle the eruption on which K-means and EM disagree. Give it a minimal theme. Add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: mixtures-of-gaussians-and-em-13-answer
+#| echo: true
+#| fig-alt: "Scatterplot of standardized waiting time against standardized eruption length, with each point colored from blue to red by its responsibility for the long-eruption component, and one point circled. The lower-left clump is blue and the upper-right clump is red, and the circled point, between the clumps, is red: EM gives it to the long cluster although K-means calls it short."
+gauss <- function(x, mu, Sigma) {
+  d <- sweep(x, 2, mu)
+  exp(-rowSums((d %*% solve(Sigma)) * d) / 2) / sqrt(det(2 * pi * Sigma))
+}
+
+weighted_densities <- function(x, par) {
+  sapply(seq_along(par$pi),
+         \(k) par$pi[k] * gauss(x, par$mu[[k]], par$Sigma[[k]]))
+}
+
+e_step <- function(x, par) {
+  p <- weighted_densities(x, par)
+  p / rowSums(p)
+}
+
+log_lik <- function(x, par) {
+  sum(log(rowSums(weighted_densities(x, par))))
+}
+
+m_step <- function(x, gamma) {
+  N_k <- colSums(gamma)
+  mu <- map(1:ncol(gamma), \(k) colSums(gamma[, k] * x) / N_k[k])
+  Sigma <- map(1:ncol(gamma), \(k) {
+    d <- sweep(x, 2, mu[[k]])
+    crossprod(d * gamma[, k], d) / N_k[k]
+  })
+  list(pi = N_k / nrow(x), mu = mu, Sigma = Sigma)
+}
+
+em <- function(x, par, iterations) {
+  ll <- log_lik(x, par)
+  for (i in 1:iterations) {
+    par <- m_step(x, e_step(x, par))
+    ll <- c(ll, log_lik(x, par))
+  }
+  c(par, list(log_lik = ll))
+}
+
+par <- list(pi = c(0.5, 0.5),
+            mu = list(c(-1.5, 1), c(1.5, -1)),
+            Sigma = list(diag(2), diag(2)))
+fit <- em(x, par, 20)
+
+gamma <- e_step(x, fit)
+km <- kmeans(x, centers = rbind(c(-1.5, 1), c(1.5, -1)))
+
+as_tibble(x) |>
+  mutate(long = gamma[, 2],
+         disagree = (long > 0.5) != (km$cluster == 2)) |>
+  ggplot(aes(x = eruptions, y = waiting, color = long)) +
+  geom_point() +
+  geom_point(data = \(d) filter(d, disagree),
+             shape = 21, size = 5, color = "black") +
+  scale_color_gradient(low = "blue", high = "red",
+                       labels = scales::label_percent()) +
+  theme_minimal() +
+  labs(
+    title = "Responsibility of the Long-Eruption Component, by Eruption",
+    subtitle = "EM is at least 99% sure of 270 of the 272 eruptions, and it gives\nthe one that K-means calls short (circled) to the long cluster",
+    x = "Eruption length (standardized)",
+    y = "Waiting time (standardized)",
+    color = "Long",
+    caption = "Source: Old Faithful geyser, 272 eruptions (R's faithful data)"
+  )
+```
+
+###
+
+Section 9.4 shows why EM works for any model with latent variables: the log likelihood equals a lower bound, $\mathcal{L}(q, \boldsymbol{\theta})$, plus the Kullback-Leibler divergence between a distribution $q$ over the latent variables and their posterior. The E step sets $q$ to that posterior, which closes the gap, and the M step raises the bound, so the log likelihood rises by at least as much.
+
+## Summary
+
+This tutorial covered Chapter 9: Mixture Models and EM from [*Pattern Recognition and Machine Learning*](https://www.microsoft.com/en-us/research/people/cmbishop/prml-book/) by Christopher M. Bishop. You have written the K-means algorithm in R, run it on the eruptions of the Old Faithful geyser, and watched its distortion fall at every step and stall at local minima. Then you fitted a mixture of two Gaussians to the same eruptions with the EM algorithm, watched the log likelihood rise at every iteration, and set its soft responsibilities against the hard assignments of K-means.
+
+For the paper that named the EM algorithm and proved that it never lowers the likelihood, read ["Maximum Likelihood from Incomplete Data via the EM Algorithm"](https://doi.org/10.1111/j.2517-6161.1977.tb01600.x) by Arthur Dempster, Nan Laird, and Donald Rubin, which the chapter cites. For the many covariance shapes that `Mclust()` can fit and the BIC score it uses to choose among them, read ["mclust 5: Clustering, Classification and Density Estimation Using Gaussian Finite Mixture Models"](https://journal.r-project.org/articles/RJ-2016-021/) by Luca Scrucca, Michael Fop, T. Brendan Murphy, and Adrian Raftery.
+
+### Exercise 1
+
+Render one last time. Your page should show your three plots. Commit and push.
+
+Open your repo on GitHub, click `analysis.qmd`, and paste the URL of that page below.
+
+```{r}
+#| label: summary-1
+#| echo: false
+learnr2::question(
+  "Render one last time. Your page should show your three plots. Commit and push. Open your repo on GitHub, click analysis.qmd, and paste the URL of that page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://github.com/your-github-username/mixture-models-em/blob/main/analysis.qmd
+```
+
+###
+
+EM fits mixtures of other distributions in the same way: the book fits three Bernoulli components to 600 black-and-white images of the digits 2, 3, and 4, and the three components come out looking like the three digits. A Bernoulli mixture's likelihood can never exceed 1, so it has none of the singularities that troubled the Gaussian mixture.
+
+### Exercise 2
+
+Publish your analysis to GitHub Pages. In a bash Terminal, run:
+
+```bash
+quarto publish gh-pages analysis.qmd
+```
+
+Paste the URL of your published page below.
+
+```{r}
+#| label: summary-2
+#| echo: false
+learnr2::question(
+  "Publish your analysis to GitHub Pages. In a bash Terminal, run: quarto publish gh-pages analysis.qmd. Paste the URL of your published page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://your-github-username.github.io/mixture-models-em/
+```
+
+###
+
+EM also handles missing values, by treating them as latent variables to be summed or integrated out. That is sound only when the data are *missing at random*, meaning that whether a value goes missing does not depend on the value itself, which fails for a sensor that stops reporting whenever its reading runs too high.
+
+## Your Answers
+
+```{r}
+#| label: your-answers-1
+#| echo: false
+learnr2::question(
+  "How many minutes, approximately, did it take you to complete this
+  tutorial? For example, an hour and a half would be 90 minutes.",
+  type = "reflection_editable",
+  validate = "integer"
+)
+```
+
+```{r}
+#| label: your-answers-2
+#| echo: false
+learnr2::download_answers_button(filename_prefix = "mixture-models-em")
+```
