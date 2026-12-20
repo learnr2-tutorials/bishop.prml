@@ -1,0 +1,1422 @@
+---
+title: "Linear Models for Classification"
+subtitle: "Least squares, Fisher's discriminant, and logistic regression fitted by iterative reweighted least squares."
+format: live-html
+engine: knitr
+toc: true
+toc-depth: 2
+learnr2:
+  ordering: 4
+---
+
+{{< include _extensions/r-wasm/live/_knitr.qmd >}}
+
+```{r}
+#| label: setup
+#| include: false
+library(MASS)
+library(tidyverse)
+knitr::opts_chunk$set(out.width = "90%")
+```
+
+## Student Information
+
+```{r}
+#| label: student-information-1
+#| echo: false
+learnr2::student_info()
+```
+
+## Introduction
+
+This tutorial covers Chapter 4: Linear Models for Classification from [*Pattern Recognition and Machine Learning*](https://www.microsoft.com/en-us/research/people/cmbishop/prml-book/) by Christopher M. Bishop. You will classify simulated points from two overlapping Gaussian classes, first with least squares and with Fisher's linear discriminant, then with logistic regression fitted by iterative reweighted least squares, and see which of these boundaries a handful of easy, far-away points can drag out of place.
+
+### Exercise 1
+
+You should be doing this tutorial in a repo named `linear-classification`. If you are not, create one and then connect to it.
+
+Create a new file, `analysis.qmd`, with the title `"Linear Models for Classification"` and your name as the author. In a bash Terminal, render it:
+
+```bash
+quarto render analysis.qmd
+```
+
+Open `analysis.html` with Live Server (right-click it in the Explorer → **Open with Live Server**) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to "Render" when we want you to take these steps.
+
+Create a `.gitignore` with `analysis_files` followed by a blank line. Commit and push. Use AI however you like.
+
+If `show_file()` fails, it is probably because you have not yet loaded `library(learnr2)` in the R Terminal.
+
+In the R Terminal, run `show_file(".gitignore")`. CP/CR.
+
+```{r}
+#| label: introduction-1
+#| echo: false
+learnr2::question(
+  "You should be doing this tutorial in a repo named linear-classification. If you are not, create one and then connect to it. Create a new file, analysis.qmd, with the title \"Linear Models for Classification\" and your name as the author. In a bash Terminal, render it: quarto render analysis.qmd Open analysis.html with Live Server (right-click it in the Explorer → Open with Live Server) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to \"Render\" when we want you to take these steps. Create a .gitignore with analysis_files followed by a blank line. Commit and push. Use AI however you like. If show_file() fails, it is probably because you have not yet loaded library(learnr2) in the R Terminal. In the R Terminal, run show_file(\".gitignore\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_files
+```
+
+###
+
+A classifier carves the input space into *decision regions*, one per class, separated by *decision boundaries*. In this chapter the boundaries are linear: with $D$ inputs each one is a flat surface, a hyperplane, of $D - 1$ dimensions, and classes that some such surface can split without error are called *linearly separable*.
+
+### Exercise 2
+
+Add a chunk to `analysis.qmd` that loads **[MASS](https://www.stats.ox.ac.uk/pub/MASS4/)** and then the **[tidyverse](https://www.tidyverse.org/)**, in that order, with `#| message: false` so the startup messages stay out of the rendered page. **MASS** has a `select()` of its own, which would hide the **dplyr** one if **MASS** were loaded second. Add `execute: echo: false` to the YAML header. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: introduction-2
+#| echo: false
+learnr2::question(
+  "Add a chunk to analysis.qmd that loads MASS and then the tidyverse, in that order, with #| message: false so the startup messages stay out of the rendered page. MASS has a select() of its own, which would hide the dplyr one if MASS were loaded second. Add execute: echo: false to the YAML header. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+library(MASS)
+library(tidyverse)
+```
+
+###
+
+The chapter works through three ways to classify. A *discriminant function* maps an input straight to a class, a *discriminative* model fits the posterior $p(\mathcal{C}_k \mid \mathbf{x})$ directly, and a *generative* model fits $p(\mathbf{x} \mid \mathcal{C}_k)$ and $p(\mathcal{C}_k)$ and then turns them into posteriors with Bayes' theorem (the book's (4.2)).
+
+## Discriminant functions
+
+A linear discriminant assigns $\mathbf{x}$ to class $\mathcal{C}_1$ when $y(\mathbf{x}) = \mathbf{w}^{\mathrm{T}}\mathbf{x} + w_0$ is above a threshold, and to $\mathcal{C}_2$ otherwise. You will choose $\mathbf{w}$ in two ways, by least squares and by Fisher's criterion, and find that they agree.
+
+### Exercise 1
+
+Add a chunk with a function, `make_data()`, that takes a number of points `N` and returns a tibble with columns `x1`, `x2`, and `t`. Its first `N` rows are class $\mathcal{C}_1$, with `t` equal to 1, drawn with **MASS**'s `mvrnorm()` from a two-dimensional Gaussian with mean $(0, 0)$. Its last `N` rows are class $\mathcal{C}_2$, with `t` equal to 0, drawn the same way from a Gaussian with mean $(1.5, 0)$. Both Gaussians have variance 1 in each input and correlation 0.9 between them. Then set the seed to 1 and use `make_data()` to make `train`, with 50 points in each class. Print `train`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: discriminant-functions-1
+#| echo: false
+learnr2::question(
+  "Add a chunk with a function, make_data(), that takes a number of points N and returns a tibble with columns x1, x2, and t. Its first N rows are class C_1, with t equal to 1, drawn with MASS's mvrnorm() from a two-dimensional Gaussian with mean (0, 0). Its last N rows are class C_2, with t equal to 0, drawn the same way from a Gaussian with mean (1.5, 0). Both Gaussians have variance 1 in each input and correlation 0.9 between them. Then set the seed to 1 and use make_data() to make train, with 50 points in each class. Print train. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: discriminant-functions-1-answer
+#| echo: true
+make_data <- function(N) {
+  Sigma <- matrix(c(1, 0.9, 0.9, 1), nrow = 2)
+  x <- rbind(mvrnorm(N, mu = c(0, 0), Sigma = Sigma),
+             mvrnorm(N, mu = c(1.5, 0), Sigma = Sigma))
+  tibble(x1 = x[, 1], x2 = x[, 2], t = rep(c(1, 0), each = N))
+}
+
+set.seed(1)
+train <- make_data(50)
+
+train
+```
+
+###
+
+For two classes the book codes the target as a single $t$, 1 for $\mathcal{C}_1$ and 0 for $\mathcal{C}_2$, so that $t$ reads as the probability of $\mathcal{C}_1$. With $K > 2$ classes it uses a *1-of-K* vector instead, such as $\mathbf{t} = (0, 1, 0, 0, 0)^{\mathrm{T}}$ for the second of five classes (the book's (4.1)).
+
+### Exercise 2
+
+Add a new chunk that plots the points of `train`, with `x1` on the x-axis, `x2` on the y-axis, and color showing the class. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: discriminant-functions-2
+#| echo: false
+learnr2::question(
+  "Add a new chunk that plots the points of train, with x1 on the x-axis, x2 on the y-axis, and color showing the class. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: discriminant-functions-2-answer
+#| echo: true
+#| fig-alt: "Scatterplot of the 100 training points, x2 against x1, colored by class t. Each class forms a long, thin cloud tilted at 45 degrees, with the t = 0 cloud lying to the right of the t = 1 cloud and the two overlapping where they meet."
+ggplot(train, aes(x = x1, y = x2, color = factor(t))) +
+  geom_point()
+```
+
+###
+
+Each class is a long, thin cloud tilted at 45 degrees, and the $t = 0$ cloud sits to the right of the $t = 1$ cloud. A line running between them, parallel to the clouds, would get most points right, but a few points stray across, so no line gets them all.
+
+### Exercise 3
+
+Replace the code in that chunk with a table that shows, for each class, the number of points and the mean of `x1` and of `x2`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: discriminant-functions-3
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk with a table that shows, for each class, the number of points and the mean of x1 and of x2. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: discriminant-functions-3-answer
+#| echo: true
+train |>
+  summarize(n = n(), mean_x1 = mean(x1), mean_x2 = mean(x2), .by = t)
+```
+
+###
+
+These are the class means $\mathbf{m}_1 = (0.072, 0.124)$ and $\mathbf{m}_2 = (1.334, -0.131)$ (the book's (4.21)), close to the true $(0, 0)$ and $(1.5, 0)$. They differ mostly in `x1`, so the line joining them runs nearly level, across the tilted clouds rather than between them.
+
+### Exercise 4
+
+Least squares fits $y(\mathbf{x}) = w_0 + w_1 x_1 + w_2 x_2$ to the targets by minimizing the sum of squared differences, just as in regression. Its solution is $\widetilde{\mathbf{w}} = (\widetilde{\mathbf{X}}^{\mathrm{T}}\widetilde{\mathbf{X}})^{-1}\widetilde{\mathbf{X}}^{\mathrm{T}}\mathbf{t}$ (the book's (4.16)), where $\widetilde{\mathbf{X}}$ is the matrix with a column of ones followed by `x1` and `x2`.
+
+Replace the code in that chunk so that it builds $\widetilde{\mathbf{X}}$ for `train` and solves the normal equations for $\widetilde{\mathbf{w}}$, with matrix algebra. Print $\widetilde{\mathbf{w}}$. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: discriminant-functions-4
+#| echo: false
+learnr2::question(
+  "Least squares fits y(x) = w_0 + w_1 x_1 + w_2 x_2 to the targets by minimizing the sum of squared differences, just as in regression. Its solution is w~ = (X~^T X~)^(-1) X~^T t (the book's (4.16)), where X~ is the matrix with a column of ones followed by x1 and x2. Replace the code in that chunk so that it builds X~ for train and solves the normal equations for w~, with matrix algebra. Print w~. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: discriminant-functions-4-answer
+#| echo: true
+X <- model.matrix(~ x1 + x2, data = train)
+
+solve(t(X) %*% X, t(X) %*% train$t)
+```
+
+###
+
+With targets of 0 and 1, the natural cut is $y(\mathbf{x}) = 0.5$, which is the line $0.863 - 0.514\,x_1 + 0.447\,x_2 = 0.5$. The vector $(w_1, w_2)$ points at right angles to that line, toward class $\mathcal{C}_1$, while $w_0$ only slides the line back and forth (the book's (4.5)).
+
+### Exercise 5
+
+Keep the lines that build $\widetilde{\mathbf{X}}$ and solve for $\widetilde{\mathbf{w}}$, saving it as `w`. Replace the line that prints it with a table of the smallest and largest output $y(\mathbf{x})$ over the points of `train`, the number of outputs that fall outside the range 0 to 1, and the number of points that land on the wrong side of the cut at 0.5. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: discriminant-functions-5
+#| echo: false
+learnr2::question(
+  "Keep the lines that build X~ and solve for w~, saving it as w. Replace the line that prints it with a table of the smallest and largest output y(x) over the points of train, the number of outputs that fall outside the range 0 to 1, and the number of points that land on the wrong side of the cut at 0.5. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: discriminant-functions-5-answer
+#| echo: true
+X <- model.matrix(~ x1 + x2, data = train)
+w <- solve(t(X) %*% X, t(X) %*% train$t)
+
+train |>
+  mutate(y = (X %*% w)[, 1]) |>
+  summarize(min_y = min(y), max_y = max(y),
+            outside = sum(y < 0 | y > 1),
+            misclassified = sum((y > 0.5) != t))
+```
+
+###
+
+Least squares aims at the average of $t$ given $\mathbf{x}$, which for 0/1 targets is the probability of $\mathcal{C}_1$, but a linear function cannot stay between 0 and 1: here it runs from -0.255 to 1.34, and 28 of the 100 outputs lie outside that range. As a classifier it still does well, putting only 4 points on the wrong side.
+
+### Exercise 6
+
+Fisher chose the direction $\mathbf{w}$ that, once the points are projected onto it, puts the class means far apart while keeping each class tightly bunched. The answer is $\mathbf{w} \propto \mathbf{S}_W^{-1}(\mathbf{m}_2 - \mathbf{m}_1)$ (the book's (4.30)), where $\mathbf{S}_W$ is the within-class scatter matrix: the sum, over both classes, of each point's deviation from its own class mean times the transpose of that deviation (the book's (4.28)).
+
+Keep the lines that compute `w`. Replace the table with code that finds the class means, $\mathbf{S}_W$, and Fisher's $\mathbf{w}$, saved as `w_fisher`. Then make a table, with one row for `x1` and one for `x2`, of two directions scaled to unit length: the mean difference, $\mathbf{m}_2 - \mathbf{m}_1$, and Fisher's. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: discriminant-functions-6
+#| echo: false
+learnr2::question(
+  "Fisher chose the direction w that, once the points are projected onto it, puts the class means far apart while keeping each class tightly bunched. The answer is w proportional to S_W^(-1) (m_2 - m_1) (the book's (4.30)), where S_W is the within-class scatter matrix: the sum, over both classes, of each point's deviation from its own class mean times the transpose of that deviation (the book's (4.28)). Keep the lines that compute w. Replace the table with code that finds the class means, S_W, and Fisher's w, saved as w_fisher. Then make a table, with one row for x1 and one for x2, of two directions scaled to unit length: the mean difference, m_2 - m_1, and Fisher's. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: discriminant-functions-6-answer
+#| echo: true
+X <- model.matrix(~ x1 + x2, data = train)
+w <- solve(t(X) %*% X, t(X) %*% train$t)
+
+x <- as.matrix(select(train, x1, x2))
+m1 <- colMeans(x[train$t == 1, ])
+m2 <- colMeans(x[train$t == 0, ])
+S_W <- crossprod(scale(x[train$t == 1, ], scale = FALSE)) +
+  crossprod(scale(x[train$t == 0, ], scale = FALSE))
+w_fisher <- solve(S_W, m2 - m1)
+
+unit <- function(v) v / sqrt(sum(v^2))
+
+tibble(input = c("x1", "x2"),
+       mean_difference = unit(m2 - m1),
+       fisher = unit(w_fisher))
+```
+
+###
+
+The mean difference points nearly along the x1-axis, $(0.980, -0.198)$, but Fisher's direction, $(0.754, -0.656)$, turns most of the way toward $(0.707, -0.707)$, the narrow axis of the tilted clouds. Multiplying by $\mathbf{S}_W^{-1}$ is what does the turning, and if $\mathbf{S}_W$ were a multiple of the identity, as for round clouds, the two directions would be the same.
+
+### Exercise 7
+
+Keep everything but the table. Make a new table that adds a third column, the least squares direction: the weights on `x1` and `x2` in `w`, scaled to unit length. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: discriminant-functions-7
+#| echo: false
+learnr2::question(
+  "Keep everything but the table. Make a new table that adds a third column, the least squares direction: the weights on x1 and x2 in w, scaled to unit length. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: discriminant-functions-7-answer
+#| echo: true
+X <- model.matrix(~ x1 + x2, data = train)
+w <- solve(t(X) %*% X, t(X) %*% train$t)
+
+x <- as.matrix(select(train, x1, x2))
+m1 <- colMeans(x[train$t == 1, ])
+m2 <- colMeans(x[train$t == 0, ])
+S_W <- crossprod(scale(x[train$t == 1, ], scale = FALSE)) +
+  crossprod(scale(x[train$t == 0, ], scale = FALSE))
+w_fisher <- solve(S_W, m2 - m1)
+
+unit <- function(v) v / sqrt(sum(v^2))
+
+tibble(input = c("x1", "x2"),
+       mean_difference = unit(m2 - m1),
+       fisher = unit(w_fisher),
+       least_squares = unit(w[-1]))
+```
+
+###
+
+Least squares found Fisher's direction exactly, $(-0.754, 0.656)$, with the sign flipped only because it points toward $\mathcal{C}_1$ while (4.30) points toward $\mathcal{C}_2$. The book shows this holds for any two target values (its Section 4.1.5): the coding changes the bias $w_0$, never the direction.
+
+### Exercise 8
+
+Keep everything but the table. Fit the same discriminant with **MASS**'s `lda()`, and make a table, with one row for `x1` and one for `x2`, of `w_fisher`, the coefficients `lda()` reports for its discriminant, and the ratio of the second to the first. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: discriminant-functions-8
+#| echo: false
+learnr2::question(
+  "Keep everything but the table. Fit the same discriminant with MASS's lda(), and make a table, with one row for x1 and one for x2, of w_fisher, the coefficients lda() reports for its discriminant, and the ratio of the second to the first. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: discriminant-functions-8-answer
+#| echo: true
+X <- model.matrix(~ x1 + x2, data = train)
+w <- solve(t(X) %*% X, t(X) %*% train$t)
+
+x <- as.matrix(select(train, x1, x2))
+m1 <- colMeans(x[train$t == 1, ])
+m2 <- colMeans(x[train$t == 0, ])
+S_W <- crossprod(scale(x[train$t == 1, ], scale = FALSE)) +
+  crossprod(scale(x[train$t == 0, ], scale = FALSE))
+w_fisher <- solve(S_W, m2 - m1)
+
+unit <- function(v) v / sqrt(sum(v^2))
+
+tibble(input = c("x1", "x2"),
+       fisher = w_fisher,
+       lda = lda(t ~ x1 + x2, data = train)$scaling[, 1]) |>
+  mutate(ratio = lda / fisher)
+```
+
+###
+
+Both inputs have the same ratio, -27.6, so `lda()` found Fisher's direction, scaled so that the projected points of each class have variance 1 about their own mean. With $K$ classes `lda()` would return up to $K - 1$ such directions, and no more, because the between-class scatter matrix has rank at most $K - 1$ (the book's Section 4.1.6).
+
+### Exercise 9
+
+Keep the code that finds `w_fisher` and `unit()`, and delete the rest of the chunk, including `X` and `w`. Below it, make `projections`, a tibble with columns `direction`, `t`, and `y`, holding each training point's projection onto the unit-length mean difference (labeled `"Mean difference"`), followed by its projection onto unit-length `w_fisher` (labeled `"Fisher"`). Print `projections`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: discriminant-functions-9
+#| echo: false
+learnr2::question(
+  "Keep the code that finds w_fisher and unit(), and delete the rest of the chunk, including X and w. Below it, make projections, a tibble with columns direction, t, and y, holding each training point's projection onto the unit-length mean difference (labeled \"Mean difference\"), followed by its projection onto unit-length w_fisher (labeled \"Fisher\"). Print projections. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: discriminant-functions-9-answer
+#| echo: true
+x <- as.matrix(select(train, x1, x2))
+m1 <- colMeans(x[train$t == 1, ])
+m2 <- colMeans(x[train$t == 0, ])
+S_W <- crossprod(scale(x[train$t == 1, ], scale = FALSE)) +
+  crossprod(scale(x[train$t == 0, ], scale = FALSE))
+w_fisher <- solve(S_W, m2 - m1)
+
+unit <- function(v) v / sqrt(sum(v^2))
+
+projections <- bind_rows(
+  tibble(direction = "Mean difference", t = train$t,
+         y = (x %*% unit(m2 - m1))[, 1]),
+  tibble(direction = "Fisher", t = train$t,
+         y = (x %*% unit(w_fisher))[, 1])
+)
+
+projections
+```
+
+###
+
+`projections` has 200 rows, each of the 100 points twice. Projecting onto a unit vector, $y = \mathbf{w}^{\mathrm{T}}\mathbf{x}$ (the book's (4.20)), keeps only a point's position along that one direction, so two inputs become one number and any separation in the other direction is lost.
+
+### Exercise 10
+
+For a projection, write $m_k$ for the mean of class $k$'s projected values and $s_k^2$ for the sum of their squared deviations from $m_k$. The Fisher criterion is $J(\mathbf{w}) = (m_2 - m_1)^2 / (s_1^2 + s_2^2)$ (the book's (4.25)).
+
+Below the code that makes `projections`, replace the line that prints it with a table that shows, for each direction, the separation $m_2 - m_1$, the within-class spread $s_1^2 + s_2^2$, and $J$. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: discriminant-functions-10
+#| echo: false
+learnr2::question(
+  "For a projection, write m_k for the mean of class k's projected values and s_k^2 for the sum of their squared deviations from m_k. The Fisher criterion is J(w) = (m_2 - m_1)^2 / (s_1^2 + s_2^2) (the book's (4.25)). Below the code that makes projections, replace the line that prints it with a table that shows, for each direction, the separation m_2 - m_1, the within-class spread s_1^2 + s_2^2, and J. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: discriminant-functions-10-answer
+#| echo: true
+x <- as.matrix(select(train, x1, x2))
+m1 <- colMeans(x[train$t == 1, ])
+m2 <- colMeans(x[train$t == 0, ])
+S_W <- crossprod(scale(x[train$t == 1, ], scale = FALSE)) +
+  crossprod(scale(x[train$t == 0, ], scale = FALSE))
+w_fisher <- solve(S_W, m2 - m1)
+
+unit <- function(v) v / sqrt(sum(v^2))
+
+projections <- bind_rows(
+  tibble(direction = "Mean difference", t = train$t,
+         y = (x %*% unit(m2 - m1))[, 1]),
+  tibble(direction = "Fisher", t = train$t,
+         y = (x %*% unit(w_fisher))[, 1])
+)
+
+projections |>
+  summarize(m = mean(y), s2 = sum((y - m)^2), .by = c(direction, t)) |>
+  summarize(separation = diff(m), spread = sum(s2),
+            J = separation^2 / spread, .by = direction)
+```
+
+###
+
+Fisher's direction gives up a little separation, 1.12 against 1.29, but cuts the spread within the classes from 46.1 to 9.72, so $J$ rises from 0.036 to 0.129. No other direction scores higher: (4.30) is the $\mathbf{w}$ that makes $J$ as large as it can be.
+
+### Exercise 11
+
+The classes are the same size, so the midpoint between the two projected class means is the mean of all 100 projected values. Replace the table with one that shows, for each direction, how many points fall on the wrong side of that midpoint. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: discriminant-functions-11
+#| echo: false
+learnr2::question(
+  "The classes are the same size, so the midpoint between the two projected class means is the mean of all 100 projected values. Replace the table with one that shows, for each direction, how many points fall on the wrong side of that midpoint. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: discriminant-functions-11-answer
+#| echo: true
+x <- as.matrix(select(train, x1, x2))
+m1 <- colMeans(x[train$t == 1, ])
+m2 <- colMeans(x[train$t == 0, ])
+S_W <- crossprod(scale(x[train$t == 1, ], scale = FALSE)) +
+  crossprod(scale(x[train$t == 0, ], scale = FALSE))
+w_fisher <- solve(S_W, m2 - m1)
+
+unit <- function(v) v / sqrt(sum(v^2))
+
+projections <- bind_rows(
+  tibble(direction = "Mean difference", t = train$t,
+         y = (x %*% unit(m2 - m1))[, 1]),
+  tibble(direction = "Fisher", t = train$t,
+         y = (x %*% unit(w_fisher))[, 1])
+)
+
+projections |>
+  summarize(misclassified = sum((y < mean(y)) != (t == 1)), .by = direction)
+```
+
+###
+
+The mean difference misclassifies 17 points and Fisher's direction 4, the same 4 that least squares got wrong in Exercise 5. That is no coincidence: with equal class sizes, the least squares bias puts its cut at the overall mean (the book's (4.34)).
+
+### Exercise 12
+
+Replace the table with histograms of `y`, one for each class, overlaid in different colors, with one panel for each direction, stacked in a single column so that the panels share the x-axis. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: discriminant-functions-12
+#| echo: false
+learnr2::question(
+  "Replace the table with histograms of y, one for each class, overlaid in different colors, with one panel for each direction, stacked in a single column so that the panels share the x-axis. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: discriminant-functions-12-answer
+#| echo: true
+#| fig-alt: "Overlaid histograms of the projected values y for the two classes, with one panel for the Fisher direction on top and one for the mean difference below. In the Fisher panel the two classes form narrow, nearly separate humps, while in the mean difference panel they are wide and overlap through the middle."
+x <- as.matrix(select(train, x1, x2))
+m1 <- colMeans(x[train$t == 1, ])
+m2 <- colMeans(x[train$t == 0, ])
+S_W <- crossprod(scale(x[train$t == 1, ], scale = FALSE)) +
+  crossprod(scale(x[train$t == 0, ], scale = FALSE))
+w_fisher <- solve(S_W, m2 - m1)
+
+unit <- function(v) v / sqrt(sum(v^2))
+
+projections <- bind_rows(
+  tibble(direction = "Mean difference", t = train$t,
+         y = (x %*% unit(m2 - m1))[, 1]),
+  tibble(direction = "Fisher", t = train$t,
+         y = (x %*% unit(w_fisher))[, 1])
+)
+
+projections |>
+  ggplot(aes(x = y, fill = factor(t))) +
+  geom_histogram(position = "identity", alpha = 0.5) +
+  facet_wrap(~ direction, ncol = 1)
+```
+
+###
+
+On Fisher's direction each class is a narrow hump, and the two barely touch. On the mean difference the humps are wider than the gap between their centers, so they overlap through the middle.
+
+### Exercise 13
+
+Improve the plot. Put the mean difference panel on top, label the classes $\mathcal{C}_1$ and $\mathcal{C}_2$ in the legend, choose a sensible bin width, and give the plot a minimal theme. Add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: discriminant-functions-13
+#| echo: false
+learnr2::question(
+  "Improve the plot. Put the mean difference panel on top, label the classes C_1 and C_2 in the legend, choose a sensible bin width, and give the plot a minimal theme. Add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: discriminant-functions-13-answer
+#| echo: true
+#| fig-alt: "Overlaid histograms of the training points projected onto two directions, colored by class C1 and C2, with the mean difference panel above the Fisher panel. Along the line joining the class means the classes overlap, with 17 of 100 points misclassified, while Fisher's direction misclassifies only 4."
+x <- as.matrix(select(train, x1, x2))
+m1 <- colMeans(x[train$t == 1, ])
+m2 <- colMeans(x[train$t == 0, ])
+S_W <- crossprod(scale(x[train$t == 1, ], scale = FALSE)) +
+  crossprod(scale(x[train$t == 0, ], scale = FALSE))
+w_fisher <- solve(S_W, m2 - m1)
+
+unit <- function(v) v / sqrt(sum(v^2))
+
+projections <- bind_rows(
+  tibble(direction = "Mean difference", t = train$t,
+         y = (x %*% unit(m2 - m1))[, 1]),
+  tibble(direction = "Fisher", t = train$t,
+         y = (x %*% unit(w_fisher))[, 1])
+)
+
+projections |>
+  mutate(direction = fct_inorder(direction),
+         class = if_else(t == 1, "C1 (t = 1)", "C2 (t = 0)")) |>
+  ggplot(aes(x = y, fill = class)) +
+  geom_histogram(binwidth = 0.2, position = "identity", alpha = 0.5) +
+  facet_wrap(~ direction, ncol = 1) +
+  theme_minimal() +
+  labs(
+    title = "Training Data Projected onto Two Directions",
+    subtitle = "Along the line joining the class means the classes overlap, with 17 of 100\npoints misclassified, while Fisher's direction misclassifies only 4",
+    x = "Projection onto the direction",
+    y = "Points",
+    fill = NULL,
+    caption = "Source: simulated two-class data, seed 1"
+  )
+```
+
+###
+
+Strictly, Fisher's result is a direction to project onto, not yet a classifier: you still need a threshold on $y$. One way, the book suggests, is to fit a Gaussian to each class's projected values and apply the decision theory of its Chapter 1, an assumption the central limit theorem supports, since $y$ is a sum of many terms when there are many inputs.
+
+### Exercise 14
+
+Commit `analysis.qmd` with the message below, and push.
+
+```default
+Compare least squares and Fisher's discriminant
+```
+
+In the bash Terminal, run `git log --oneline -3`. CP/CR.
+
+```{r}
+#| label: discriminant-functions-14
+#| echo: false
+learnr2::question(
+  "Commit analysis.qmd with the message below, and push. Compare least squares and Fisher's discriminant In the bash Terminal, run git log --oneline -3. CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+8d41c2e (HEAD -> main, origin/main) Compare least squares and Fisher's discriminant
+4b7f0a9 Create analysis.qmd
+1e93d5c Initial commit
+```
+
+###
+
+Rosenblatt's *perceptron* (the book's Section 4.1.7) is a third linear discriminant: with targets of $+1$ and $-1$, it cycles through the points and adds $\phi(\mathbf{x}_n) t_n$ to $\mathbf{w}$ whenever point $n$ is misclassified (the book's (4.55)). It is guaranteed to stop only on linearly separable data, so on `train`, where even Fisher's best line misses 4 points, it would keep updating forever.
+
+## Logistic regression
+
+The rest of the chapter takes a probabilistic view, in which the posterior probability of $\mathcal{C}_1$ is the *logistic sigmoid* $\sigma(a) = 1/(1 + e^{-a})$ (the book's (4.59)) of a linear function $a$ of the inputs. You will find that function twice, first through a generative model and then directly, and then test both kinds of boundary against a few far-away points.
+
+### Exercise 1
+
+Model each class as a Gaussian with a shared covariance matrix. The maximum likelihood estimates are the share of points in $\mathcal{C}_1$ for the prior $\pi$ (the book's (4.73)), the class means for $\boldsymbol{\mu}_1$ and $\boldsymbol{\mu}_2$, and $\mathbf{S}_W / N$ for the covariance $\mathbf{S}$ (the book's (4.78)). Bayes' theorem then gives $p(\mathcal{C}_1 \mid \mathbf{x}) = \sigma(\mathbf{w}^{\mathrm{T}}\mathbf{x} + w_0)$ with $\mathbf{w} = \mathbf{S}^{-1}(\boldsymbol{\mu}_1 - \boldsymbol{\mu}_2)$ and $w_0 = -\frac{1}{2}\boldsymbol{\mu}_1^{\mathrm{T}}\mathbf{S}^{-1}\boldsymbol{\mu}_1 + \frac{1}{2}\boldsymbol{\mu}_2^{\mathrm{T}}\mathbf{S}^{-1}\boldsymbol{\mu}_2 + \ln\frac{\pi}{1 - \pi}$ (the book's (4.66) and (4.67)).
+
+Start a new chunk. Compute these estimates from `train`, and print $w_0$ and $\mathbf{w}$. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: logistic-regression-1
+#| echo: false
+learnr2::question(
+  "Model each class as a Gaussian with a shared covariance matrix. The maximum likelihood estimates are the share of points in C_1 for the prior pi (the book's (4.73)), the class means for mu_1 and mu_2, and S_W / N for the covariance S (the book's (4.78)). Bayes' theorem then gives p(C_1 | x) = sigma(w^T x + w_0) with w = S^(-1) (mu_1 - mu_2) and w_0 = -1/2 mu_1^T S^(-1) mu_1 + 1/2 mu_2^T S^(-1) mu_2 + ln(pi / (1 - pi)) (the book's (4.66) and (4.67)). Start a new chunk. Compute these estimates from train, and print w_0 and w. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: logistic-regression-1-answer
+#| echo: true
+x <- as.matrix(select(train, x1, x2))
+p1 <- mean(train$t)
+mu1 <- colMeans(x[train$t == 1, ])
+mu2 <- colMeans(x[train$t == 0, ])
+S <- (crossprod(scale(x[train$t == 1, ], scale = FALSE)) +
+        crossprod(scale(x[train$t == 0, ], scale = FALSE))) / nrow(x)
+w <- solve(S, mu1 - mu2)
+w0 <- -0.5 * mu1 %*% solve(S, mu1) + 0.5 * mu2 %*% solve(S, mu2) +
+  log(p1 / (1 - p1))
+
+c(w0 = w0[1, 1], w)
+```
+
+###
+
+The squared terms in $\mathbf{x}$ cancel because the classes share a covariance, which is why the posterior is a sigmoid of a *linear* function, and $\mathbf{w} = (-8.69, 7.56)$ is exactly $-100$ times Fisher's $(0.0869, -0.0756)$. The prior enters only through $w_0$, so changing it would slide the boundary without turning it.
+
+### Exercise 2
+
+Logistic regression skips the class densities and fits $y_n = \sigma(\mathbf{w}^{\mathrm{T}}\boldsymbol{\phi}_n)$ directly, by minimizing the cross-entropy error $E(\mathbf{w}) = -\sum_n \{t_n \ln y_n + (1 - t_n)\ln(1 - y_n)\}$ (the book's (4.90)), where $\boldsymbol{\phi}_n$ is row $n$ of the design matrix $\boldsymbol{\Phi}$, a column of ones followed by `x1` and `x2`. Each Newton-Raphson step is $\mathbf{w} \leftarrow \mathbf{w} - (\boldsymbol{\Phi}^{\mathrm{T}}\mathbf{R}\boldsymbol{\Phi})^{-1}\boldsymbol{\Phi}^{\mathrm{T}}(\mathbf{y} - \mathbf{t})$, where $\mathbf{R}$ is the diagonal matrix with entries $y_n(1 - y_n)$ (the book's (4.99)).
+
+Replace the code in that chunk with two functions: `sigmoid()`, and `irls()`, which takes a design matrix `X`, targets `t`, and a number of `iterations` with a default of 10, starts from $\mathbf{w} = \mathbf{0}$, takes that many Newton-Raphson steps, and returns $\mathbf{w}$. Below them, build $\boldsymbol{\Phi}$ for `train` and print the result of `irls()`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: logistic-regression-2
+#| echo: false
+learnr2::question(
+  "Logistic regression skips the class densities and fits y_n = sigma(w^T phi_n) directly, by minimizing the cross-entropy error E(w) = - sum over n of (t_n ln y_n + (1 - t_n) ln(1 - y_n)) (the book's (4.90)), where phi_n is row n of the design matrix Phi, a column of ones followed by x1 and x2. Each Newton-Raphson step is w <- w - (Phi^T R Phi)^(-1) Phi^T (y - t), where R is the diagonal matrix with entries y_n (1 - y_n) (the book's (4.99)). Replace the code in that chunk with two functions: sigmoid(), and irls(), which takes a design matrix X, targets t, and a number of iterations with a default of 10, starts from w = 0, takes that many Newton-Raphson steps, and returns w. Below them, build Phi for train and print the result of irls(). Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: logistic-regression-2-answer
+#| echo: true
+sigmoid <- function(a) 1 / (1 + exp(-a))
+
+irls <- function(X, t, iterations = 10) {
+  w <- rep(0, ncol(X))
+  for (i in seq_len(iterations)) {
+    y <- sigmoid(X %*% w)[, 1]
+    R <- diag(y * (1 - y))
+    w <- w - solve(t(X) %*% R %*% X, t(X) %*% (y - t))[, 1]
+  }
+  w
+}
+
+X <- model.matrix(~ x1 + x2, data = train)
+
+irls(X, train$t)
+```
+
+###
+
+Each step solves a weighted least squares problem, with weights $y_n(1 - y_n)$ that change as $\mathbf{w}$ does, hence the name *iterative reweighted least squares*, or IRLS. Those weights are the variance of a 0/1 target whose mean is $y_n$ (the book's (4.102)), so points the model is already sure about, with $y_n$ near 0 or 1, count for little.
+
+### Exercise 3
+
+Keep both functions. Replace the rest of the chunk with a table that shows, for each coefficient, the result of `irls()` and the coefficient from fitting the same model with `glm()`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: logistic-regression-3
+#| echo: false
+learnr2::question(
+  "Keep both functions. Replace the rest of the chunk with a table that shows, for each coefficient, the result of irls() and the coefficient from fitting the same model with glm(). Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: logistic-regression-3-answer
+#| echo: true
+sigmoid <- function(a) 1 / (1 + exp(-a))
+
+irls <- function(X, t, iterations = 10) {
+  w <- rep(0, ncol(X))
+  for (i in seq_len(iterations)) {
+    y <- sigmoid(X %*% w)[, 1]
+    R <- diag(y * (1 - y))
+    w <- w - solve(t(X) %*% R %*% X, t(X) %*% (y - t))[, 1]
+  }
+  w
+}
+
+X <- model.matrix(~ x1 + x2, data = train)
+
+tibble(term = colnames(X),
+       irls = irls(X, train$t),
+       glm = coef(glm(t ~ x1 + x2, family = binomial, data = train)))
+```
+
+###
+
+The two agree, because `glm()` fits by IRLS too, the method [Nelder and Wedderburn (1972)](https://doi.org/10.2307/2344614) gave for every generalized linear model. Logistic regression needs only these 3 parameters, while the Gaussian model of Exercise 1 needed 8, and its $\mathbf{w} = (-9.76, 8.58)$ differs from that model's $(-8.69, 7.56)$ because it assumes nothing about how $\mathbf{x}$ is distributed within each class.
+
+### Exercise 4
+
+Keep both functions. Add a third, `cross_entropy()`, that takes `w`, `X`, and `t` and returns $E(\mathbf{w})$. Replace the table with one that shows $E(\mathbf{w})$ for the $\mathbf{w}$ that `irls()` returns after 0 to 8 iterations. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: logistic-regression-4
+#| echo: false
+learnr2::question(
+  "Keep both functions. Add a third, cross_entropy(), that takes w, X, and t and returns E(w). Replace the table with one that shows E(w) for the w that irls() returns after 0 to 8 iterations. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: logistic-regression-4-answer
+#| echo: true
+sigmoid <- function(a) 1 / (1 + exp(-a))
+
+irls <- function(X, t, iterations = 10) {
+  w <- rep(0, ncol(X))
+  for (i in seq_len(iterations)) {
+    y <- sigmoid(X %*% w)[, 1]
+    R <- diag(y * (1 - y))
+    w <- w - solve(t(X) %*% R %*% X, t(X) %*% (y - t))[, 1]
+  }
+  w
+}
+
+cross_entropy <- function(w, X, t) {
+  y <- sigmoid(X %*% w)[, 1]
+  -sum(t * log(y) + (1 - t) * log(1 - y))
+}
+
+X <- model.matrix(~ x1 + x2, data = train)
+
+tibble(iteration = 0:8) |>
+  mutate(E = map_dbl(iteration,
+                     \(i) cross_entropy(irls(X, train$t, i), X, train$t)))
+```
+
+###
+
+At $\mathbf{w} = \mathbf{0}$ every $y_n$ is 0.5, so $E = 100 \ln 2 = 69.3$, and by the seventh step it has settled at 9.06. Its Hessian, $\boldsymbol{\Phi}^{\mathrm{T}}\mathbf{R}\boldsymbol{\Phi}$, is positive definite, so $E$ has a single minimum, and a finite one here, since on linearly separable data $E$ would keep falling toward 0 as $\mathbf{w}$ grew without bound (the book's Section 4.3.2).
+
+### Exercise 5
+
+The *probit* model swaps the logistic sigmoid for $\Phi(a)$, the cumulative distribution function of a standard Gaussian (the book's (4.114)).
+
+Keep `sigmoid()` and `irls()`, and drop `cross_entropy()`. Replace the rest of the chunk with a table that shows, for each coefficient, the logistic regression coefficient from `glm()`, the probit regression coefficient from `glm()`, and the ratio of the first to the second. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: logistic-regression-5
+#| echo: false
+learnr2::question(
+  "The probit model swaps the logistic sigmoid for Phi(a), the cumulative distribution function of a standard Gaussian (the book's (4.114)). Keep sigmoid() and irls(), and drop cross_entropy(). Replace the rest of the chunk with a table that shows, for each coefficient, the logistic regression coefficient from glm(), the probit regression coefficient from glm(), and the ratio of the first to the second. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: logistic-regression-5-answer
+#| echo: true
+sigmoid <- function(a) 1 / (1 + exp(-a))
+
+irls <- function(X, t, iterations = 10) {
+  w <- rep(0, ncol(X))
+  for (i in seq_len(iterations)) {
+    y <- sigmoid(X %*% w)[, 1]
+    R <- diag(y * (1 - y))
+    w <- w - solve(t(X) %*% R %*% X, t(X) %*% (y - t))[, 1]
+  }
+  w
+}
+
+X <- model.matrix(~ x1 + x2, data = train)
+
+tibble(term = colnames(X),
+       logit = coef(glm(t ~ x1 + x2, family = binomial, data = train)),
+       probit = coef(glm(t ~ x1 + x2, family = binomial(link = "probit"),
+                         data = train))) |>
+  mutate(ratio = logit / probit)
+```
+
+###
+
+The sigmoid $\sigma(a)$ is close to $\Phi(\lambda a)$ with $\lambda^2 = \pi/8$, so logistic coefficients should be about $1/\lambda = 1.60$ times probit ones, and here the ratios are 1.75 to 1.77. The warning comes from the probit's thinner tails, which fall off like $e^{-a^2}$ rather than $e^{-a}$, so points far from the boundary get probabilities that round to exactly 0 or 1, and a mislabeled point far away would pull a probit fit harder.
+
+### Exercise 6
+
+Keep `sigmoid()` and `irls()`. Replace the rest of the chunk with code that fits $\mathbf{w}$ to `train` with `irls()` and computes the Hessian $\mathbf{H} = \boldsymbol{\Phi}^{\mathrm{T}}\mathbf{R}\boldsymbol{\Phi}$ at that $\mathbf{w}$ (the book's (4.97)), saved as `w` and `H`. Then make a table that shows, for each coefficient, the square root of the matching diagonal entry of $\mathbf{H}^{-1}$ and the standard error that `glm()` reports. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: logistic-regression-6
+#| echo: false
+learnr2::question(
+  "Keep sigmoid() and irls(). Replace the rest of the chunk with code that fits w to train with irls() and computes the Hessian H = Phi^T R Phi at that w (the book's (4.97)), saved as w and H. Then make a table that shows, for each coefficient, the square root of the matching diagonal entry of H^(-1) and the standard error that glm() reports. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: logistic-regression-6-answer
+#| echo: true
+sigmoid <- function(a) 1 / (1 + exp(-a))
+
+irls <- function(X, t, iterations = 10) {
+  w <- rep(0, ncol(X))
+  for (i in seq_len(iterations)) {
+    y <- sigmoid(X %*% w)[, 1]
+    R <- diag(y * (1 - y))
+    w <- w - solve(t(X) %*% R %*% X, t(X) %*% (y - t))[, 1]
+  }
+  w
+}
+
+X <- model.matrix(~ x1 + x2, data = train)
+w <- irls(X, train$t)
+y <- sigmoid(X %*% w)[, 1]
+H <- t(X) %*% diag(y * (1 - y)) %*% X
+
+tibble(term = colnames(X),
+       laplace = sqrt(diag(solve(H))),
+       glm = summary(glm(t ~ x1 + x2, family = binomial,
+                         data = train))$coefficients[, "Std. Error"])
+```
+
+###
+
+The *Laplace approximation* (the book's Section 4.4) replaces a distribution by a Gaussian centered at its mode, with precision equal to the second derivative of its negative log there. Applied to the posterior of $\mathbf{w}$ with a prior so broad it can be ignored, that Gaussian is $\mathcal{N}(\mathbf{w} \mid \mathbf{w}_{\text{MAP}}, \mathbf{H}^{-1})$, and the standard errors `glm()` prints, 2.08, 3.09, and 2.83, are its standard deviations.
+
+### Exercise 7
+
+The Bayesian prediction averages $\sigma(\mathbf{w}^{\mathrm{T}}\boldsymbol{\phi})$ over that Gaussian. With $\mu_a = \mathbf{w}_{\text{MAP}}^{\mathrm{T}}\boldsymbol{\phi}$ and $\sigma_a^2 = \boldsymbol{\phi}^{\mathrm{T}}\mathbf{H}^{-1}\boldsymbol{\phi}$, it is close to $\sigma(\kappa\mu_a)$, where $\kappa = (1 + \pi\sigma_a^2/8)^{-1/2}$ (the book's (4.155)).
+
+Keep everything but the table. Make a new table for three new points, $(x_1, x_2) = (0, 0)$, $(3, 3)$, and $(4, -3)$, that shows $\mu_a$, $\sigma_a^2$, the plug-in probability $\sigma(\mu_a)$, and the Bayesian probability $\sigma(\kappa\mu_a)$. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: logistic-regression-7
+#| echo: false
+learnr2::question(
+  "The Bayesian prediction averages sigma(w^T phi) over that Gaussian. With mu_a = w_MAP^T phi and sigma_a^2 = phi^T H^(-1) phi, it is close to sigma(kappa mu_a), where kappa = (1 + pi sigma_a^2 / 8)^(-1/2) (the book's (4.155)). Keep everything but the table. Make a new table for three new points, (x1, x2) = (0, 0), (3, 3), and (4, -3), that shows mu_a, sigma_a^2, the plug-in probability sigma(mu_a), and the Bayesian probability sigma(kappa mu_a). Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: logistic-regression-7-answer
+#| echo: true
+sigmoid <- function(a) 1 / (1 + exp(-a))
+
+irls <- function(X, t, iterations = 10) {
+  w <- rep(0, ncol(X))
+  for (i in seq_len(iterations)) {
+    y <- sigmoid(X %*% w)[, 1]
+    R <- diag(y * (1 - y))
+    w <- w - solve(t(X) %*% R %*% X, t(X) %*% (y - t))[, 1]
+  }
+  w
+}
+
+X <- model.matrix(~ x1 + x2, data = train)
+w <- irls(X, train$t)
+y <- sigmoid(X %*% w)[, 1]
+H <- t(X) %*% diag(y * (1 - y)) %*% X
+
+tibble(x1 = c(0, 3, 4), x2 = c(0, 3, -3)) |>
+  mutate(phi = map2(x1, x2, \(x1, x2) c(1, x1, x2)),
+         mu_a = map_dbl(phi, \(phi) sum(phi * w)),
+         var_a = map_dbl(phi, \(phi) drop(phi %*% solve(H) %*% phi)),
+         p_plugin = sigmoid(mu_a),
+         p_bayes = sigmoid(mu_a / sqrt(1 + pi * var_a / 8))) |>
+  select(-phi)
+```
+
+###
+
+Far from the training data, where $\sigma_a^2$ is large, the Bayesian answer backs away from certainty: at $(3, 3)$ it falls from 0.956 to 0.825, and at $(4, -3)$ it rises from $5.6 \times 10^{-26}$ to 0.007. The sign of $\mu_a$ never changes, so the boundary at probability 0.5 stays where it was and only the confidence around it moves.
+
+### Exercise 8
+
+Keep `sigmoid()` and `irls()`. Add a function, `fit_ls()`, that takes a design matrix `X` and targets `t` and returns the least squares weights, as in the previous section. Replace the rest of the chunk with code that sets the seed to 1 and makes `extra`, 20 points of class $\mathcal{C}_2$ ($t = 0$) whose `x1` is Gaussian with mean 4 and standard deviation 0.5 and whose `x2` is Gaussian with mean -3 and standard deviation 0.5. Then make `both`, which stacks `train`, labeled `"Original"`, on top of `train` and `extra` together, labeled `"With extra points"`, in a column named `sample`. Print `both`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: logistic-regression-8
+#| echo: false
+learnr2::question(
+  "Keep sigmoid() and irls(). Add a function, fit_ls(), that takes a design matrix X and targets t and returns the least squares weights, as in the previous section. Replace the rest of the chunk with code that sets the seed to 1 and makes extra, 20 points of class C_2 (t = 0) whose x1 is Gaussian with mean 4 and standard deviation 0.5 and whose x2 is Gaussian with mean -3 and standard deviation 0.5. Then make both, which stacks train, labeled \"Original\", on top of train and extra together, labeled \"With extra points\", in a column named sample. Print both. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: logistic-regression-8-answer
+#| echo: true
+sigmoid <- function(a) 1 / (1 + exp(-a))
+
+irls <- function(X, t, iterations = 10) {
+  w <- rep(0, ncol(X))
+  for (i in seq_len(iterations)) {
+    y <- sigmoid(X %*% w)[, 1]
+    R <- diag(y * (1 - y))
+    w <- w - solve(t(X) %*% R %*% X, t(X) %*% (y - t))[, 1]
+  }
+  w
+}
+
+fit_ls <- function(X, t) solve(t(X) %*% X, t(X) %*% t)[, 1]
+
+set.seed(1)
+extra <- tibble(x1 = rnorm(20, mean = 4, sd = 0.5),
+                x2 = rnorm(20, mean = -3, sd = 0.5),
+                t = 0)
+
+both <- bind_rows(Original = train,
+                  `With extra points` = bind_rows(train, extra),
+                  .id = "sample")
+
+both
+```
+
+###
+
+`both` has 220 rows: 100 in `"Original"` and 120 in `"With extra points"`. The extra points sit far out on $\mathcal{C}_2$'s side, where the least squares fit from the previous section already gives every one an output between -3.39 and -1.98, well below the cut at 0.5, so they are easy points that any sensible classifier gets right.
+
+### Exercise 9
+
+Keep the three functions and the code that makes `both`. Replace the line that prints it with code that makes `fits`, a tibble with one row for each combination of `sample` and `method`, where `method` is `"Least squares"` or `"Logistic regression"`, and a list column `w` holding the weights fitted to that sample with `fit_ls()` or `irls()`. Print `fits` with the weights spread into one column each. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: logistic-regression-9
+#| echo: false
+learnr2::question(
+  "Keep the three functions and the code that makes both. Replace the line that prints it with code that makes fits, a tibble with one row for each combination of sample and method, where method is \"Least squares\" or \"Logistic regression\", and a list column w holding the weights fitted to that sample with fit_ls() or irls(). Print fits with the weights spread into one column each. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: logistic-regression-9-answer
+#| echo: true
+sigmoid <- function(a) 1 / (1 + exp(-a))
+
+irls <- function(X, t, iterations = 10) {
+  w <- rep(0, ncol(X))
+  for (i in seq_len(iterations)) {
+    y <- sigmoid(X %*% w)[, 1]
+    R <- diag(y * (1 - y))
+    w <- w - solve(t(X) %*% R %*% X, t(X) %*% (y - t))[, 1]
+  }
+  w
+}
+
+fit_ls <- function(X, t) solve(t(X) %*% X, t(X) %*% t)[, 1]
+
+set.seed(1)
+extra <- tibble(x1 = rnorm(20, mean = 4, sd = 0.5),
+                x2 = rnorm(20, mean = -3, sd = 0.5),
+                t = 0)
+
+both <- bind_rows(Original = train,
+                  `With extra points` = bind_rows(train, extra),
+                  .id = "sample")
+
+fits <- both |>
+  nest(.by = sample) |>
+  mutate(X = map(data, \(d) model.matrix(~ x1 + x2, data = d)),
+         `Least squares` = map2(X, data, \(X, d) fit_ls(X, d$t)),
+         `Logistic regression` = map2(X, data, \(X, d) irls(X, d$t))) |>
+  select(sample, `Least squares`, `Logistic regression`) |>
+  pivot_longer(-sample, names_to = "method", values_to = "w")
+
+fits |>
+  unnest_wider(w)
+```
+
+###
+
+The extra points shrink the least squares weights on `x1` and `x2` from $(-0.514, 0.447)$ to $(-0.177, 0.048)$, while the logistic regression weights do not change in the digits shown. The logistic gradient sums $(y_n - t_n)\boldsymbol{\phi}_n$ (the book's (4.91)), and for each extra point $y_n$ is already almost exactly its target of 0, but the least squares gradient sums $(\mathbf{w}^{\mathrm{T}}\boldsymbol{\phi}_n - t_n)\boldsymbol{\phi}_n$, and outputs near -2.7 count as large errors even though they are on the correct side.
+
+### Exercise 10
+
+Keep everything above the line that prints `fits`. Replace that line with a table that shows, for each fit, its threshold (0.5 for least squares, whose output is compared with the targets, and 0 for logistic regression, whose $\mathbf{w}^{\mathrm{T}}\boldsymbol{\phi}$ is the log odds) and the number of the 100 points of `train` it misclassifies. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: logistic-regression-10
+#| echo: false
+learnr2::question(
+  "Keep everything above the line that prints fits. Replace that line with a table that shows, for each fit, its threshold (0.5 for least squares, whose output is compared with the targets, and 0 for logistic regression, whose w^T phi is the log odds) and the number of the 100 points of train it misclassifies. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: logistic-regression-10-answer
+#| echo: true
+sigmoid <- function(a) 1 / (1 + exp(-a))
+
+irls <- function(X, t, iterations = 10) {
+  w <- rep(0, ncol(X))
+  for (i in seq_len(iterations)) {
+    y <- sigmoid(X %*% w)[, 1]
+    R <- diag(y * (1 - y))
+    w <- w - solve(t(X) %*% R %*% X, t(X) %*% (y - t))[, 1]
+  }
+  w
+}
+
+fit_ls <- function(X, t) solve(t(X) %*% X, t(X) %*% t)[, 1]
+
+set.seed(1)
+extra <- tibble(x1 = rnorm(20, mean = 4, sd = 0.5),
+                x2 = rnorm(20, mean = -3, sd = 0.5),
+                t = 0)
+
+both <- bind_rows(Original = train,
+                  `With extra points` = bind_rows(train, extra),
+                  .id = "sample")
+
+fits <- both |>
+  nest(.by = sample) |>
+  mutate(X = map(data, \(d) model.matrix(~ x1 + x2, data = d)),
+         `Least squares` = map2(X, data, \(X, d) fit_ls(X, d$t)),
+         `Logistic regression` = map2(X, data, \(X, d) irls(X, d$t))) |>
+  select(sample, `Least squares`, `Logistic regression`) |>
+  pivot_longer(-sample, names_to = "method", values_to = "w")
+
+X <- model.matrix(~ x1 + x2, data = train)
+
+fits |>
+  mutate(threshold = if_else(method == "Least squares", 0.5, 0),
+         misclassified = map2_int(w, threshold,
+                                  \(w, c) sum((X %*% w > c) != train$t))) |>
+  select(-w)
+```
+
+###
+
+Twenty easy points raise the least squares errors on the original data from 4 to 20, and leave logistic regression at 4. Fitting Gaussians to the classes does no better, because a Gaussian's maximum likelihood fit is not robust either: `lda()` fitted to the data with the extra points also misclassifies 20 of the original 100.
+
+### Exercise 11
+
+Keep everything above the line that makes the table. Replace that table with code that makes `boundaries`, which adds to `fits` the threshold and the intercept and slope of each fit's boundary, the line in the plane where $\mathbf{w}^{\mathrm{T}}\boldsymbol{\phi}$ equals the threshold. Then plot the points of `both`, colored by class, with one panel for each sample, and draw each boundary in its sample's panel, with the line type showing the method. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: logistic-regression-11
+#| echo: false
+learnr2::question(
+  "Keep everything above the line that makes the table. Replace that table with code that makes boundaries, which adds to fits the threshold and the intercept and slope of each fit's boundary, the line in the plane where w^T phi equals the threshold. Then plot the points of both, colored by class, with one panel for each sample, and draw each boundary in its sample's panel, with the line type showing the method. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: logistic-regression-11-answer
+#| echo: true
+#| fig-alt: "Two side-by-side scatterplots of x2 against x1, colored by class t, for the original data and for the data with 20 extra t = 0 points at the lower right, each with a solid least squares boundary and a dashed logistic regression boundary. In the original panel the two lines nearly coincide between the classes, while in the other panel the least squares line has turned much steeper and cuts through the t = 0 points."
+sigmoid <- function(a) 1 / (1 + exp(-a))
+
+irls <- function(X, t, iterations = 10) {
+  w <- rep(0, ncol(X))
+  for (i in seq_len(iterations)) {
+    y <- sigmoid(X %*% w)[, 1]
+    R <- diag(y * (1 - y))
+    w <- w - solve(t(X) %*% R %*% X, t(X) %*% (y - t))[, 1]
+  }
+  w
+}
+
+fit_ls <- function(X, t) solve(t(X) %*% X, t(X) %*% t)[, 1]
+
+set.seed(1)
+extra <- tibble(x1 = rnorm(20, mean = 4, sd = 0.5),
+                x2 = rnorm(20, mean = -3, sd = 0.5),
+                t = 0)
+
+both <- bind_rows(Original = train,
+                  `With extra points` = bind_rows(train, extra),
+                  .id = "sample")
+
+fits <- both |>
+  nest(.by = sample) |>
+  mutate(X = map(data, \(d) model.matrix(~ x1 + x2, data = d)),
+         `Least squares` = map2(X, data, \(X, d) fit_ls(X, d$t)),
+         `Logistic regression` = map2(X, data, \(X, d) irls(X, d$t))) |>
+  select(sample, `Least squares`, `Logistic regression`) |>
+  pivot_longer(-sample, names_to = "method", values_to = "w")
+
+boundaries <- fits |>
+  mutate(threshold = if_else(method == "Least squares", 0.5, 0),
+         intercept = map2_dbl(w, threshold, \(w, c) (c - w[1]) / w[3]),
+         slope = map_dbl(w, \(w) -w[2] / w[3]))
+
+both |>
+  ggplot(aes(x = x1, y = x2)) +
+  geom_point(aes(color = factor(t))) +
+  geom_abline(aes(intercept = intercept, slope = slope, linetype = method),
+              data = boundaries) +
+  facet_wrap(~ sample)
+```
+
+###
+
+Solving $w_0 + w_1 x_1 + w_2 x_2 = c$ for $x_2$ gives a line with slope $-w_1/w_2$ and intercept $(c - w_0)/w_2$. Without the extra points the two boundaries almost coincide, but with them the least squares line has swung from a slope of 1.15 to 3.66 and now cuts through the $t = 0$ cloud.
+
+### Exercise 12
+
+Improve the plot. Label the classes $\mathcal{C}_1$ and $\mathcal{C}_2$ in the legend, put the legends below the plot, and give it a minimal theme. Add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: logistic-regression-12
+#| echo: false
+learnr2::question(
+  "Improve the plot. Label the classes C_1 and C_2 in the legend, put the legends below the plot, and give it a minimal theme. Add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: logistic-regression-12-answer
+#| echo: true
+#| fig-alt: "Two side-by-side scatterplots of x2 against x1, colored by class C1 and C2, for the original data and for the data with 20 extra C2 points far on their own side, each with a least squares and a logistic regression decision boundary. The extra points swing the least squares boundary so that it misclassifies 20 of the original 100 points, while the logistic regression boundary does not move."
+sigmoid <- function(a) 1 / (1 + exp(-a))
+
+irls <- function(X, t, iterations = 10) {
+  w <- rep(0, ncol(X))
+  for (i in seq_len(iterations)) {
+    y <- sigmoid(X %*% w)[, 1]
+    R <- diag(y * (1 - y))
+    w <- w - solve(t(X) %*% R %*% X, t(X) %*% (y - t))[, 1]
+  }
+  w
+}
+
+fit_ls <- function(X, t) solve(t(X) %*% X, t(X) %*% t)[, 1]
+
+set.seed(1)
+extra <- tibble(x1 = rnorm(20, mean = 4, sd = 0.5),
+                x2 = rnorm(20, mean = -3, sd = 0.5),
+                t = 0)
+
+both <- bind_rows(Original = train,
+                  `With extra points` = bind_rows(train, extra),
+                  .id = "sample")
+
+fits <- both |>
+  nest(.by = sample) |>
+  mutate(X = map(data, \(d) model.matrix(~ x1 + x2, data = d)),
+         `Least squares` = map2(X, data, \(X, d) fit_ls(X, d$t)),
+         `Logistic regression` = map2(X, data, \(X, d) irls(X, d$t))) |>
+  select(sample, `Least squares`, `Logistic regression`) |>
+  pivot_longer(-sample, names_to = "method", values_to = "w")
+
+boundaries <- fits |>
+  mutate(threshold = if_else(method == "Least squares", 0.5, 0),
+         intercept = map2_dbl(w, threshold, \(w, c) (c - w[1]) / w[3]),
+         slope = map_dbl(w, \(w) -w[2] / w[3]))
+
+both |>
+  mutate(class = if_else(t == 1, "C1 (t = 1)", "C2 (t = 0)")) |>
+  ggplot(aes(x = x1, y = x2)) +
+  geom_point(aes(color = class)) +
+  geom_abline(aes(intercept = intercept, slope = slope, linetype = method),
+              data = boundaries) +
+  facet_wrap(~ sample) +
+  theme_minimal() +
+  theme(legend.position = "bottom") +
+  labs(
+    title = "Decision Boundaries With and Without 20 Extra Points",
+    subtitle = "Easy points far on the correct side swing the least squares boundary,\nwhich then misclassifies 20 of the original 100, but logistic regression's stays put",
+    x = "x1",
+    y = "x2",
+    color = NULL,
+    linetype = NULL,
+    caption = "Source: simulated two-class data and 20 extra points, seed 1"
+  )
+```
+
+###
+
+Least squares can fail more badly still. With three classes lined up in a row, the book shows a least squares discriminant giving the middle class so small a region that most of its points are misclassified, while logistic regression, which models the targets as the probabilities they are, classifies them correctly (its Figure 4.5).
+
+## Summary
+
+This tutorial covered Chapter 4: Linear Models for Classification from [*Pattern Recognition and Machine Learning*](https://www.microsoft.com/en-us/research/people/cmbishop/prml-book/) by Christopher M. Bishop. You have classified simulated points from two overlapping Gaussian classes, first with least squares and with Fisher's linear discriminant, then with logistic regression fitted by iterative reweighted least squares, and seen that a handful of easy, far-away points drag the least squares boundary out of place but leave the logistic regression boundary alone.
+
+For linear discriminant analysis, logistic regression, and the perceptron from a statistician's side, read Chapter 4 of [*The Elements of Statistical Learning*](https://hastie.su.domains/ElemStatLearn/) by Trevor Hastie, Robert Tibshirani, and Jerome Friedman. For the family of models that `glm()` fits, and the IRLS algorithm behind it, read [Nelder and Wedderburn (1972)](https://doi.org/10.2307/2344614), which the chapter cites.
+
+### Exercise 1
+
+Render one last time. Your page should show your two plots. Commit and push.
+
+Open your repo on GitHub, click `analysis.qmd`, and paste the URL of that page below.
+
+```{r}
+#| label: summary-1
+#| echo: false
+learnr2::question(
+  "Render one last time. Your page should show your two plots. Commit and push. Open your repo on GitHub, click analysis.qmd, and paste the URL of that page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://github.com/your-github-username/linear-classification/blob/main/analysis.qmd
+```
+
+###
+
+With $K > 2$ classes, logistic regression becomes the *softmax* model, $p(\mathcal{C}_k \mid \boldsymbol{\phi}) = \exp(a_k) / \sum_j \exp(a_j)$ with $a_k = \mathbf{w}_k^{\mathrm{T}}\boldsymbol{\phi}$ (the book's (4.104)), fitted by minimizing the cross-entropy over 1-of-K targets. Its gradient again takes the form of error times input, $(y_{nj} - t_{nj})\boldsymbol{\phi}_n$, which the book traces to pairing each target distribution with its *canonical link* (its Section 4.3.6).
+
+### Exercise 2
+
+Publish your analysis to GitHub Pages. In a bash Terminal, run:
+
+```bash
+quarto publish gh-pages analysis.qmd
+```
+
+Paste the URL of your published page below.
+
+```{r}
+#| label: summary-2
+#| echo: false
+learnr2::question(
+  "Publish your analysis to GitHub Pages. In a bash Terminal, run: quarto publish gh-pages analysis.qmd. Paste the URL of your published page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://your-github-username.github.io/linear-classification/
+```
+
+###
+
+The Laplace approximation also estimates the evidence for a model, and with a broad prior and many data points it reduces to the *Bayesian Information Criterion*, $\ln p(\mathcal{D}) \simeq \ln p(\mathcal{D} \mid \boldsymbol{\theta}_{\text{MAP}}) - \frac{1}{2} M \ln N$ (the book's (4.139)). Its penalty of $\frac{1}{2}\ln N$ per parameter is heavier than AIC's 1 once $N$ is 8 or more, so BIC favors simpler models.
+
+## Your Answers
+
+```{r}
+#| label: your-answers-1
+#| echo: false
+learnr2::question(
+  "How many minutes, approximately, did it take you to complete this
+  tutorial? For example, an hour and a half would be 90 minutes.",
+  type = "reflection_editable",
+  validate = "integer"
+)
+```
+
+```{r}
+#| label: your-answers-2
+#| echo: false
+learnr2::download_answers_button(filename_prefix = "linear-classification")
+```

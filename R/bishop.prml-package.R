@@ -14,6 +14,7 @@
 #'   \item \strong{Introduction} (introduction): Chapter 1 --- polynomial curve fitting, over-fitting, regularization, more data, the curse of dimensionality
 #'   \item \strong{Probability Distributions} (probability-distributions): Chapter 2 --- binomial and beta distributions, conjugate priors, sequential Bayesian updating, Gaussian maximum likelihood, histogram, kernel and nearest-neighbour density estimation, choosing the bandwidth
 #'   \item \strong{Linear Models for Regression} (linear-regression): Chapter 3 --- basis functions, the bias-variance trade-off, Bayesian linear regression, the predictive distribution, and the evidence
+#'   \item \strong{Linear Models for Classification} (linear-classification): Chapter 4 --- least squares for classification, Fisher's linear discriminant and lda(), generative Gaussian classifiers, logistic regression by IRLS and glm(), probit, the Laplace approximation, robustness to outliers
 #' }
 #'
 #' @section Running Tutorials:

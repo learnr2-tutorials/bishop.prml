@@ -114,6 +114,10 @@ Each chapter's tutorial:
 - **Sections that are not topics** go into knowledge drops, each tied to an output.
 - **Further reading** may cite *The Elements of Statistical Learning* and MacKay's
   *Information Theory, Inference, and Learning Algorithms*.
+- **Multivariate Gaussian draws** name `MASS::mvrnorm()` in the prompt, so that
+  students' draws match ours under the same seed. A tutorial that loads MASS loads
+  it before the tidyverse, so that dplyr's `select()` is not hidden; one that only
+  calls `MASS::mvrnorm()` need not load it.
 
 ## Discoveries already made
 
@@ -137,6 +141,11 @@ tutorial's findings when it is pushed.
   from the data but narrows again beyond the bumps' reach. On Chapter 1's ten
   points, the best-fit likelihood rises with every order while the evidence peaks
   at order 4 (seed 1), just ahead of order 3.
+- **Chapter 4.** Two tilted Gaussian classes (correlation 0.9): projecting onto
+  the line joining the means misclassifies 17 of 100, Fisher's direction 4, and
+  least squares and `lda()` find Fisher's direction exactly. Twenty easy points
+  far on the correct side raise least squares and `lda()` errors from 4 to 20,
+  while logistic regression stays at 4.
 
 ## Departures from the guide
 
