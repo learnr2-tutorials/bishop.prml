@@ -19,6 +19,11 @@ using AI, and submit evidence of each step.
 - **Introduction** (introduction): Chapter 1 — polynomial curve fitting,
   over-fitting, regularization, more data, the curse of dimensionality
 
+- **Probability Distributions** (probability-distributions): Chapter 2 —
+  binomial and beta distributions, conjugate priors, sequential Bayesian
+  updating, Gaussian maximum likelihood, histogram, kernel and
+  nearest-neighbour density estimation, choosing the bandwidth
+
 ## Running Tutorials
 
 To run a tutorial, use:

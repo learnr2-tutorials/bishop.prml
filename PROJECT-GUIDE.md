@@ -156,6 +156,15 @@ each tutorial’s findings when it is pushed.
   or 100 points keeps even M = 9 near the noise floor (test RMS against
   M). As dimension grows, Gaussian draws move out to a thin shell at
   radius $`\sqrt{D}`$.
+- **Chapter 2.** Bent coin: after three tails the maximum likelihood
+  estimate is 0, while a Beta(2,2) posterior updated flip by flip has
+  mean 0.286 and narrows to a 95% interval of 0.197 to 0.368 around the
+  true 0.25 after 100 flips. Faithful `eruptions` (one variable only):
+  durations are heavily rounded; a Gaussian puts 31% of its probability
+  in a gap holding 4.4% of eruptions; kernel density peaks fall from 53
+  to 2 to 1 as the bandwidth grows, and held-out data favour h of 0.1 to
+  0.15; the nearest-neighbour estimate integrates to more than
+  1.  Chapter 9 owns the two-variable clusters.
 
 ## Departures from the guide
 

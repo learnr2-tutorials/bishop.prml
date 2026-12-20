@@ -2,6 +2,9 @@
 
 ## bishop.prml (development version)
 
+- Added the tutorial for Chapter 2, *Probability Distributions*
+  (`probability- distributions`).
+
 - Added the tutorial for Chapter 1, *Introduction* (`introduction`), the
   package’s reference tutorial.
 
