@@ -33,6 +33,18 @@ using AI, and submit evidence of each step.
   lda(), generative Gaussian classifiers, logistic regression by IRLS
   and glm(), probit, the Laplace approximation, robustness to outliers
 
+- **Neural Networks** (neural-networks): Chapter 5 — forward
+  propagation, backpropagation and finite-difference checks, gradient
+  descent and BFGS, nnet, local minima, early stopping, weight decay
+
+- **Kernel Methods** (kernel-methods): Chapter 6 — dual representations,
+  valid kernels, kernel ridge regression, Nadaraya-Watson, Gaussian
+  process priors, predictions, and maximum likelihood hyperparameters
+
+- **Graphical Models** (graphical-models): Chapter 8 — Bayesian
+  networks, ancestral sampling, d-separation and explaining away, Markov
+  random fields, image de-noising by iterated conditional modes
+
 ## Running Tutorials
 
 To run a tutorial, use:

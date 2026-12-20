@@ -185,9 +185,36 @@ each tutorial’s findings when it is pushed.
   direction exactly. Twenty easy points far on the correct side raise
   least squares and `lda()` errors from 4 to 20, while logistic
   regression stays at 4.
+- **Chapter 6.** Dual ridge regression gives the primal weights; the
+  sigmoidal kernel’s Gram matrix has a negative eigenvalue. As the
+  Gaussian kernel widens, Nadaraya-Watson’s test RMS rises from 0.272 to
+  0.516, while kernel ridge regression stays near the noise floor and
+  gives some points negative weight.
+  [`MASS::mcycle`](https://rdrr.io/pkg/MASS/man/mcycle.html): a Gaussian
+  process fitted by maximum likelihood (matching DiceKriging’s `km()`)
+  uses one noise level, so its band is far too wide before impact (28
+  readings, none near the band edge).
+- **Chapter 5.** Backpropagation agrees with central differences to
+  within 2e-9; from one start, gradient descent reaches an error of
+  0.0278 after 2,000 steps while BFGS reaches 0.00516, and the Hessian’s
+  eigenvalues span a factor of 1.6 million; three tanh units add up to
+  the V of \|x\|. On Chapter 1’s ten points, test error without weight
+  decay depends on the starting weights as much as on M (0.338 to 10.2
+  across 30 starts at M = 6), and a decay of 0.001 makes all starts
+  agree.
+- **Chapter 8.** Fuel network: battery and tank are independent until
+  the gauge or a driver’s report of it is observed; then a flat battery
+  explains away an empty reading (0.111 against 0.308), and 100,000
+  ancestral samples land within 0.003 of every exact value. Ising
+  de-noising of a 64 by 64 ring by ICM reaches 95.3% at beta = 1 and
+  stops at a local optimum; its accuracy changes only in steps, at beta
+  = eta/4 and eta/2.
 
 ## Departures from the guide
 
-None yet. Record any departure here: name the rule, say what this
-package does instead, and why. Mark a known gap that is not yet fixed
-*not yet done*.
+Record any departure here: name the rule, say what this package does
+instead, and why. Mark a known gap that is not yet fixed *not yet done*.
+
+- **`theme_void()` for pixel images** (style rules, where `theme_void()`
+  is for maps). An image drawn as tiles has no meaningful axes, so it is
+  treated like a map (`graphical-models`).
