@@ -1,0 +1,1152 @@
+---
+title: "Probability Distributions"
+subtitle: "Bayesian inference for a coin with a beta prior, and density estimation with Gaussians, histograms, kernels, and nearest neighbours."
+format: live-html
+engine: knitr
+toc: true
+toc-depth: 2
+learnr2:
+  ordering: 2
+---
+
+{{< include _extensions/r-wasm/live/_knitr.qmd >}}
+
+```{r}
+#| label: setup
+#| include: false
+library(tidyverse)
+knitr::opts_chunk$set(out.width = "90%")
+```
+
+## Student Information
+
+```{r}
+#| label: student-information-1
+#| echo: false
+learnr2::student_info()
+```
+
+## Introduction
+
+This tutorial covers Chapter 2: Probability Distributions from [*Pattern Recognition and Machine Learning*](https://www.microsoft.com/en-us/research/people/cmbishop/prml-book/) by Christopher M. Bishop. You will estimate the chance that a bent coin lands heads, first by maximum likelihood and then with a beta prior updated one flip at a time, and you will estimate the density of eruption times at the Old Faithful geyser with a Gaussian, histograms, kernels, and nearest neighbours, watching how the amount of smoothing changes the picture.
+
+### Exercise 1
+
+You should be doing this tutorial in a repo named `probability-distributions`. If you are not, create one and then connect to it.
+
+Create a new file, `analysis.qmd`, with the title `"Probability Distributions"` and your name as the author. In a bash Terminal, render it:
+
+```bash
+quarto render analysis.qmd
+```
+
+Open `analysis.html` with Live Server (right-click it in the Explorer → **Open with Live Server**) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to "Render" when we want you to take these steps.
+
+Create a `.gitignore` with `analysis_files` followed by a blank line. Commit and push. Use AI however you like.
+
+If `show_file()` fails, it is probably because you have not yet loaded `library(learnr2)` in the R Terminal.
+
+In the R Terminal, run `show_file(".gitignore")`. CP/CR.
+
+```{r}
+#| label: introduction-1
+#| echo: false
+learnr2::question(
+  "You should be doing this tutorial in a repo named probability-distributions. If you are not, create one and then connect to it. Create a new file, analysis.qmd, with the title \"Probability Distributions\" and your name as the author. In a bash Terminal, render it: quarto render analysis.qmd Open analysis.html with Live Server (right-click it in the Explorer → Open with Live Server) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to \"Render\" when we want you to take these steps. Create a .gitignore with analysis_files followed by a blank line. Commit and push. Use AI however you like. If show_file() fails, it is probably because you have not yet loaded library(learnr2) in the R Terminal. In the R Terminal, run show_file(\".gitignore\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_files
+```
+
+###
+
+*Density estimation* means building a model of the distribution $p(x)$ that produced a finite sample $x_1, \dots, x_N$. Bishop stresses that the problem has no unique answer, since any distribution with positive density at every observed point could have produced the sample, so choosing among them is a question of model selection.
+
+### Exercise 2
+
+Add a chunk to `analysis.qmd` that loads the **[tidyverse](https://www.tidyverse.org/)**, with `#| message: false` so the startup messages stay out of the rendered page. Add `execute: echo: false` to the YAML header. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: introduction-2
+#| echo: false
+learnr2::question(
+  "Add a chunk to analysis.qmd that loads the tidyverse, with #| message: false so the startup messages stay out of the rendered page. Add execute: echo: false to the YAML header. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+library(tidyverse)
+```
+
+###
+
+A *parametric* model, such as a Gaussian, fixes the shape of the density and leaves only a few numbers, like a mean and a variance, to learn from the data. A *nonparametric* model lets the shape follow the data, and its parameters set how smooth the result is rather than what form it takes.
+
+## Binary variables and the beta prior
+
+The simplest random variable takes just two values, such as heads and tails. You will flip a bent coin, estimate its chance of heads by maximum likelihood and by Bayes' theorem, and watch the Bayesian answer sharpen as the flips arrive.
+
+### Exercise 1
+
+Add a chunk that sets the seed to 1 and simulates 100 flips of a bent coin whose probability of heads is 0.25. Save them as `flips`, a tibble with two columns: `n`, the number of the flip, and `x`, which is 1 for heads and 0 for tails. Print `flips`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: binary-variables-and-the-beta-prior-1
+#| echo: false
+learnr2::question(
+  "Add a chunk that sets the seed to 1 and simulates 100 flips of a bent coin whose probability of heads is 0.25. Save them as flips, a tibble with two columns: n, the number of the flip, and x, which is 1 for heads and 0 for tails. Print flips. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: binary-variables-and-the-beta-prior-1-answer
+#| echo: true
+set.seed(1)
+flips <- tibble(n = 1:100, x = rbinom(100, 1, 0.25))
+
+flips
+```
+
+###
+
+Each flip follows the *Bernoulli distribution*, $\text{Bern}(x|\mu) = \mu^x (1 - \mu)^{1 - x}$ (the book's (2.2)), with mean $\mu$ and variance $\mu(1 - \mu)$. We chose $\mu = 0.25$, so we know the answer that every estimate in this topic is trying to find.
+
+### Exercise 2
+
+The maximum likelihood estimate of $\mu$ is the share of flips that land heads, $\mu_{\text{ML}} = m/N$, where $m$ is the number of heads in $N$ flips (the book's (2.8)).
+
+Add a new chunk with a table that shows, for the first 3, the first 10, and all 100 flips, the number of flips `N`, the number of heads `m`, and $\mu_{\text{ML}}$. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: binary-variables-and-the-beta-prior-2
+#| echo: false
+learnr2::question(
+  "The maximum likelihood estimate of mu is the share of flips that land heads, mu_ML = m / N, where m is the number of heads in N flips (the book's (2.8)). Add a new chunk with a table that shows, for the first 3, the first 10, and all 100 flips, the number of flips N, the number of heads m, and mu_ML. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: binary-variables-and-the-beta-prior-2-answer
+#| echo: true
+tibble(N = c(3, 10, 100)) |>
+  mutate(m = map_dbl(N, \(N) sum(flips$x[1:N])),
+         mu_ml = m / N)
+```
+
+###
+
+The first three flips are all tails, so $\mu_{\text{ML}} = 0$, which predicts that the coin will never land heads: over-fitting at its most extreme. The likelihood depends on the flips only through $m$, a *sufficient statistic*, so their order does not matter.
+
+### Exercise 3
+
+The number of heads $m$ in $N$ flips follows the *binomial distribution*, $\text{Bin}(m|N, \mu) = \binom{N}{m} \mu^m (1 - \mu)^{N - m}$ (the book's (2.9)).
+
+Replace the code in that chunk with a table of $\text{Bin}(m|10, 0.25)$ for $m$ from 0 to 10, computed from this formula, with a second column that computes the same probabilities with `dbinom()`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: binary-variables-and-the-beta-prior-3
+#| echo: false
+learnr2::question(
+  "The number of heads m in N flips follows the binomial distribution, Bin(m | N, mu) = choose(N, m) mu^m (1 - mu)^(N - m) (the book's (2.9)). Replace the code in that chunk with a table of Bin(m | 10, 0.25) for m from 0 to 10, computed from this formula, with a second column that computes the same probabilities with dbinom(). Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: binary-variables-and-the-beta-prior-3-answer
+#| echo: true
+tibble(m = 0:10) |>
+  mutate(bin = choose(10, m) * 0.25^m * 0.75^(10 - m),
+         dbinom = dbinom(m, 10, 0.25))
+```
+
+###
+
+The two columns agree. The likeliest count is two heads, with probability 0.282, while ten heads in ten flips has probability 0.000000954, about one in a million.
+
+### Exercise 4
+
+Replace the code in that chunk so that it computes, from the same binomial probabilities, the mean of $m$, which is the sum of $m$ times its probability, and the variance of $m$, which is the sum of $(m - \text{mean})^2$ times its probability (the book's (2.11) and (2.12)). Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: binary-variables-and-the-beta-prior-4
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk so that it computes, from the same binomial probabilities, the mean of m, which is the sum of m times its probability, and the variance of m, which is the sum of (m - mean)^2 times its probability (the book's (2.11) and (2.12)). Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: binary-variables-and-the-beta-prior-4-answer
+#| echo: true
+tibble(m = 0:10) |>
+  mutate(bin = choose(10, m) * 0.25^m * 0.75^(10 - m)) |>
+  summarize(mean = sum(m * bin),
+            var = sum((m - mean)^2 * bin))
+```
+
+###
+
+The sums give 2.5 and 1.88, which match $N\mu = 2.5$ and $N\mu(1 - \mu) = 1.875$. The count $m$ is a sum of $N$ independent flips, and for independent variables both the mean and the variance of a sum are the sums of the individual means and variances.
+
+### Exercise 5
+
+A Bayesian treats $\mu$ itself as uncertain and gives it a prior. The book's choice is the *beta distribution*, $\text{Beta}(\mu|a, b) = \frac{\Gamma(a + b)}{\Gamma(a)\Gamma(b)} \mu^{a - 1} (1 - \mu)^{b - 1}$ (the book's (2.13)), where $\Gamma$ is the gamma function.
+
+Replace the code in that chunk with a function, `beta_density()`, that computes this density from `mu`, `a`, and `b`. Below the function, make a table of `beta_density()` at $\mu$ = 0.1, 0.25, 0.5, and 0.9 for $a = b = 2$, with a second column that computes the same densities with `dbeta()`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: binary-variables-and-the-beta-prior-5
+#| echo: false
+learnr2::question(
+  "A Bayesian treats mu itself as uncertain and gives it a prior. The book's choice is the beta distribution, Beta(mu | a, b) = Gamma(a + b) / (Gamma(a) Gamma(b)) mu^(a - 1) (1 - mu)^(b - 1) (the book's (2.13)), where Gamma is the gamma function. Replace the code in that chunk with a function, beta_density(), that computes this density from mu, a, and b. Below the function, make a table of beta_density() at mu = 0.1, 0.25, 0.5, and 0.9 for a = b = 2, with a second column that computes the same densities with dbeta(). Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: binary-variables-and-the-beta-prior-5-answer
+#| echo: true
+beta_density <- function(mu, a, b) {
+  gamma(a + b) / (gamma(a) * gamma(b)) * mu^(a - 1) * (1 - mu)^(b - 1)
+}
+
+tibble(mu = c(0.1, 0.25, 0.5, 0.9)) |>
+  mutate(ours = beta_density(mu, 2, 2),
+         dbeta = dbeta(mu, 2, 2))
+```
+
+###
+
+Both columns give 1.5 at $\mu = 0.5$ and 0.54 at both 0.1 and 0.9, because $a = b$ makes the density symmetric about 0.5. The beta's mean is $a/(a + b)$ and its variance $ab/\{(a + b)^2(a + b + 1)\}$ (the book's (2.15) and (2.16)), and $a$ and $b$ are called *hyperparameters* because they govern the distribution of a parameter.
+
+### Exercise 6
+
+Multiply a beta prior by the likelihood of $m$ heads and $l$ tails, and the posterior is again a beta distribution, with $a$ raised by $m$ and $b$ raised by $l$ (the book's (2.18)).
+
+Replace the code in that chunk with a one-row table for the first 10 flips, using a prior with $a = b = 2$. Show `m`, `l`, the posterior's `a_N` and `b_N`, the posterior mean, and $\mu_{\text{ML}}$. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: binary-variables-and-the-beta-prior-6
+#| echo: false
+learnr2::question(
+  "Multiply a beta prior by the likelihood of m heads and l tails, and the posterior is again a beta distribution, with a raised by m and b raised by l (the book's (2.18)). Replace the code in that chunk with a one-row table for the first 10 flips, using a prior with a = b = 2. Show m, l, the posterior's a_N and b_N, the posterior mean, and mu_ML. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: binary-variables-and-the-beta-prior-6-answer
+#| echo: true
+flips |>
+  filter(n <= 10) |>
+  summarize(m = sum(x), l = sum(1 - x)) |>
+  mutate(a_N = 2 + m,
+         b_N = 2 + l,
+         posterior_mean = a_N / (a_N + b_N),
+         mu_ml = m / (m + l))
+```
+
+###
+
+A prior that yields a posterior of its own form is *conjugate* to the likelihood, and here $a$ and $b$ behave like flips seen in advance, two heads and two tails. The posterior mean, 0.357, falls between the prior mean of 0.5 and $\mu_{\text{ML}} = 0.3$, and it is also the probability that the next flip lands heads (the book's (2.20)).
+
+### Exercise 7
+
+The posterior after one flip is a beta distribution, so it can serve as the prior for the next flip.
+
+Replace the code in that chunk with code that makes `posterior`, a tibble with one row for each `N` from 0 to 100 and columns `N`, `a`, and `b`, the posterior's hyperparameters after the first `N` flips. Start from $a = b = 2$, add 1 to `a` for each head, and add 1 to `b` for each tail. Print `posterior`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: binary-variables-and-the-beta-prior-7
+#| echo: false
+learnr2::question(
+  "The posterior after one flip is a beta distribution, so it can serve as the prior for the next flip. Replace the code in that chunk with code that makes posterior, a tibble with one row for each N from 0 to 100 and columns N, a, and b, the posterior's hyperparameters after the first N flips. Start from a = b = 2, add 1 to a for each head, and add 1 to b for each tail. Print posterior. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: binary-variables-and-the-beta-prior-7-answer
+#| echo: true
+posterior <- flips |>
+  mutate(a = 2 + cumsum(x), b = 2 + cumsum(1 - x)) |>
+  select(N = n, a, b) |>
+  add_row(N = 0, a = 2, b = 2, .before = 1)
+
+posterior
+```
+
+###
+
+At $N = 3$ the posterior has $a = 2$ and $b = 5$, because each of the three tails added one to $b$. Each row follows from the row before by a single increment, so a flip can be discarded once it is counted, which suits data that arrive as a stream.
+
+### Exercise 8
+
+Below the code that makes `posterior`, replace the line that prints it with a table of the posterior's mean and standard deviation, from (2.15) and (2.16), for `N` = 0, 1, 3, 10, 30, and 100. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: binary-variables-and-the-beta-prior-8
+#| echo: false
+learnr2::question(
+  "Below the code that makes posterior, replace the line that prints it with a table of the posterior's mean and standard deviation, from (2.15) and (2.16), for N = 0, 1, 3, 10, 30, and 100. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: binary-variables-and-the-beta-prior-8-answer
+#| echo: true
+posterior <- flips |>
+  mutate(a = 2 + cumsum(x), b = 2 + cumsum(1 - x)) |>
+  select(N = n, a, b) |>
+  add_row(N = 0, a = 2, b = 2, .before = 1)
+
+posterior |>
+  filter(N %in% c(0, 1, 3, 10, 30, 100)) |>
+  mutate(mean = a / (a + b),
+         sd = sqrt(a * b / ((a + b)^2 * (a + b + 1))))
+```
+
+###
+
+After three tails $\mu_{\text{ML}}$ is 0, but the posterior mean is 0.286, because the two imagined heads of the prior keep the estimate away from the boundary. The standard deviation shrinks from 0.224 with no flips to 0.0438 after 100, roughly in proportion to $1/\sqrt{N}$.
+
+### Exercise 9
+
+Add two columns to the table, `lower` and `upper`, the 2.5th and 97.5th percentiles of each posterior. Together they bound a 95% credible interval for $\mu$. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: binary-variables-and-the-beta-prior-9
+#| echo: false
+learnr2::question(
+  "Add two columns to the table, lower and upper, the 2.5th and 97.5th percentiles of each posterior. Together they bound a 95% credible interval for mu. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: binary-variables-and-the-beta-prior-9-answer
+#| echo: true
+posterior <- flips |>
+  mutate(a = 2 + cumsum(x), b = 2 + cumsum(1 - x)) |>
+  select(N = n, a, b) |>
+  add_row(N = 0, a = 2, b = 2, .before = 1)
+
+posterior |>
+  filter(N %in% c(0, 1, 3, 10, 30, 100)) |>
+  mutate(mean = a / (a + b),
+         sd = sqrt(a * b / ((a + b)^2 * (a + b + 1))),
+         lower = qbeta(0.025, a, b),
+         upper = qbeta(0.975, a, b))
+```
+
+###
+
+Every interval contains the true $\mu = 0.25$, and after 100 flips it runs from 0.197 to 0.368. The book shows that the posterior variance is smaller than the prior variance on average over data sets (its (2.24)), though a single surprising data set can leave it wider.
+
+### Exercise 10
+
+Below the code that makes `posterior`, replace the table with one that shows, after the first 10 flips and after all 100, the posterior mean under three priors, $a = b = 1$, $a = b = 2$, and $a = b = 20$, together with $\mu_{\text{ML}}$. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: binary-variables-and-the-beta-prior-10
+#| echo: false
+learnr2::question(
+  "Below the code that makes posterior, replace the table with one that shows, after the first 10 flips and after all 100, the posterior mean under three priors, a = b = 1, a = b = 2, and a = b = 20, together with mu_ML. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: binary-variables-and-the-beta-prior-10-answer
+#| echo: true
+posterior <- flips |>
+  mutate(a = 2 + cumsum(x), b = 2 + cumsum(1 - x)) |>
+  select(N = n, a, b) |>
+  add_row(N = 0, a = 2, b = 2, .before = 1)
+
+crossing(N = c(10, 100), a = c(1, 2, 20)) |>
+  mutate(m = map_dbl(N, \(N) sum(flips$x[1:N])),
+         posterior_mean = (m + a) / (N + 2 * a),
+         mu_ml = m / N)
+```
+
+###
+
+A prior with $a = b = 20$ is worth 40 imagined flips, so even after 100 real ones its posterior mean, 0.336, sits well above $\mu_{\text{ML}} = 0.27$, while the two weak priors land within 0.01 of it. With more data every prior gives way, and the Bayesian and maximum likelihood answers agree in the limit of infinitely many flips.
+
+### Exercise 11
+
+Below the code that makes `posterior`, replace the table with a plot of the posterior density of $\mu$, for $\mu$ from 0 to 1, after `N` = 0, 1, 3, 10, 30, and 100 flips, with one colored line for each `N`. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: binary-variables-and-the-beta-prior-11
+#| echo: false
+learnr2::question(
+  "Below the code that makes posterior, replace the table with a plot of the posterior density of mu, for mu from 0 to 1, after N = 0, 1, 3, 10, 30, and 100 flips, with one colored line for each N. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: binary-variables-and-the-beta-prior-11-answer
+#| echo: true
+#| fig-alt: "Line chart of the posterior density of mu, from 0 to 1, with one colored line for each of N = 0, 1, 3, 10, 30, and 100 flips. The curve for N = 0 is a low hump centred on 0.5, and the curves grow taller and narrower as N grows, the tallest peaking near 0.28."
+posterior <- flips |>
+  mutate(a = 2 + cumsum(x), b = 2 + cumsum(1 - x)) |>
+  select(N = n, a, b) |>
+  add_row(N = 0, a = 2, b = 2, .before = 1)
+
+posterior |>
+  filter(N %in% c(0, 1, 3, 10, 30, 100)) |>
+  cross_join(tibble(mu = seq(0, 1, by = 0.005))) |>
+  mutate(density = dbeta(mu, a, b)) |>
+  ggplot(aes(x = mu, y = density, color = factor(N))) +
+  geom_line()
+```
+
+###
+
+The curve for $N = 0$ is the prior, a low hump centred on 0.5, and each later curve is taller and narrower, since the area under a density stays at 1 as its width shrinks. After three tails the curve leans left, yet it still gives $\mu = 0.25$ far more density than $\mu = 0$, the value maximum likelihood chose.
+
+### Exercise 12
+
+Improve the plot. Add a dashed vertical line at the true probability of heads, 0.25. Put the legend below the plot, and give it a minimal theme. Remove the y-axis text and ticks, since the height of a density is hard to read. Add a title, an x-axis label, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: binary-variables-and-the-beta-prior-12
+#| echo: false
+learnr2::question(
+  "Improve the plot. Add a dashed vertical line at the true probability of heads, 0.25. Put the legend below the plot, and give it a minimal theme. Remove the y-axis text and ticks, since the height of a density is hard to read. Add a title, an x-axis label, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: binary-variables-and-the-beta-prior-12-answer
+#| echo: true
+#| fig-alt: "Line chart of the posterior density of the probability of heads after 0, 1, 3, 10, 30, and 100 flips, with a dashed line at the true value, 0.25. The broad prior narrows with each batch of flips into a sharp peak near 0.28, close to the true probability."
+posterior <- flips |>
+  mutate(a = 2 + cumsum(x), b = 2 + cumsum(1 - x)) |>
+  select(N = n, a, b) |>
+  add_row(N = 0, a = 2, b = 2, .before = 1)
+
+posterior |>
+  filter(N %in% c(0, 1, 3, 10, 30, 100)) |>
+  cross_join(tibble(mu = seq(0, 1, by = 0.005))) |>
+  mutate(density = dbeta(mu, a, b)) |>
+  ggplot(aes(x = mu, y = density, color = factor(N))) +
+  geom_vline(xintercept = 0.25, linetype = "dashed") +
+  geom_line() +
+  theme_minimal() +
+  theme(legend.position = "bottom",
+        axis.text.y = element_blank(),
+        axis.ticks.y = element_blank()) +
+  labs(
+    title = "Posterior for the Probability of Heads, by Flips Seen",
+    subtitle = "Updated one flip at a time, the broad prior narrows to a sharp peak\nnear the true probability of heads, 0.25 (dashed line)",
+    x = "Probability of heads",
+    y = NULL,
+    color = "Flips seen",
+    caption = "Source: 100 simulated flips of a coin with probability of heads 0.25, seed 1"
+  )
+```
+
+###
+
+The mean of a Gaussian with known variance can be inferred the same way: a Gaussian prior gives a Gaussian posterior whose precision, one over its variance, is the prior's precision plus one data precision for each observation (the book's (2.142)). The binomial and the Gaussian both belong to the *exponential family*, and every member of that family has a conjugate prior whose parameters act like imagined observations.
+
+### Exercise 13
+
+Commit `analysis.qmd` with the message below, and push.
+
+```default
+Update a beta prior one flip at a time
+```
+
+In the bash Terminal, run `git log --oneline -3`. CP/CR.
+
+```{r}
+#| label: binary-variables-and-the-beta-prior-13
+#| echo: false
+learnr2::question(
+  "Commit analysis.qmd with the message below, and push. Update a beta prior one flip at a time In the bash Terminal, run git log --oneline -3. CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+8d41f2a (HEAD -> main, origin/main) Update a beta prior one flip at a time
+c27e9b5 Create analysis.qmd
+5c8e6a0 Initial commit
+```
+
+###
+
+A variable with $K$ outcomes, like the roll of a die, follows the *multinomial* distribution, and its conjugate prior is the *Dirichlet*, which extends the beta to $K$ probabilities that sum to one. Each of its $K$ parameters counts imagined observations of one outcome, just as $a$ and $b$ count imagined heads and tails.
+
+## Density estimation
+
+A Gaussian has one peak, wherever the data are. You will fit one to the durations of Old Faithful's eruptions, see where it goes wrong, and then let histograms, kernels, and nearest neighbours find the shape instead, each with a smoothing parameter that you must choose.
+
+### Exercise 1
+
+Start a new chunk. Print `faithful`, a data frame that comes with R, as a tibble. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: density-estimation-1
+#| echo: false
+learnr2::question(
+  "Start a new chunk. Print faithful, a data frame that comes with R, as a tibble. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: density-estimation-1-answer
+#| echo: true
+as_tibble(faithful)
+```
+
+###
+
+`faithful` holds 272 eruptions of the Old Faithful geyser in Yellowstone National Park: `eruptions` is how long each lasted and `waiting` is the time until the next one, both in minutes. The book plots the two against each other, and this topic studies `eruptions` alone.
+
+### Exercise 2
+
+Replace the code in that chunk with code that counts how many times each value of `eruptions` occurs, most common first. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: density-estimation-2
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk with code that counts how many times each value of eruptions occurs, most common first. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: density-estimation-2-answer
+#| echo: true
+as_tibble(faithful) |>
+  count(eruptions, sort = TRUE)
+```
+
+###
+
+Only 126 of the 272 durations are distinct, and the two most common, 1.87 and 4.5 minutes, occur 8 times each. The help page for `faithful` explains that these "are heavily rounded times originally in seconds, where multiples of 5 are more frequent than expected under non-human measurement."
+
+### Exercise 3
+
+A Gaussian fitted by maximum likelihood takes the sample mean as $\mu_{\text{ML}}$ (the book's (2.121)) and, as $\sigma^2_{\text{ML}}$, the average squared distance from that mean, dividing by $N$ (the one-variable case of (2.122)).
+
+Replace the code in that chunk with code that saves $\mu_{\text{ML}}$ of `eruptions` as `mu_ml` and $\sigma_{\text{ML}}$ as `sigma_ml`. Then show a table of `mu_ml`, `sigma_ml`, the standard deviation that `sd()` reports, and `var_ratio`, which is $\sigma^2_{\text{ML}}$ divided by the variance that `var()` reports. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: density-estimation-3
+#| echo: false
+learnr2::question(
+  "A Gaussian fitted by maximum likelihood takes the sample mean as mu_ML (the book's (2.121)) and, as sigma^2_ML, the average squared distance from that mean, dividing by N (the one-variable case of (2.122)). Replace the code in that chunk with code that saves mu_ML of eruptions as mu_ml and sigma_ML as sigma_ml. Then show a table of mu_ml, sigma_ml, the standard deviation that sd() reports, and var_ratio, which is sigma^2_ML divided by the variance that var() reports. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: density-estimation-3-answer
+#| echo: true
+mu_ml <- mean(faithful$eruptions)
+sigma_ml <- sqrt(mean((faithful$eruptions - mu_ml)^2))
+
+tibble(mu_ml, sigma_ml,
+       sd = sd(faithful$eruptions),
+       var_ratio = sigma_ml^2 / var(faithful$eruptions))
+```
+
+###
+
+`var()` divides by $N - 1$ rather than $N$, so the ratio is 0.996, exactly $271/272$. On average $\sigma^2_{\text{ML}}$ falls short of the true variance by this factor (the book's (2.124)), the same downward bias that let Chapter 1's training error fall to zero.
+
+### Exercise 4
+
+Keep the lines that make `mu_ml` and `sigma_ml`. Replace the table with a histogram of `eruptions` on the density scale, with bins of width 0.25 starting at 1.5, and draw the fitted Gaussian density over it. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: density-estimation-4
+#| echo: false
+learnr2::question(
+  "Keep the lines that make mu_ml and sigma_ml. Replace the table with a histogram of eruptions on the density scale, with bins of width 0.25 starting at 1.5, and draw the fitted Gaussian density over it. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: density-estimation-4-answer
+#| echo: true
+#| fig-alt: "Histogram of eruption durations on the density scale, from 1.5 to 5.25 minutes, with a Gaussian curve drawn over it. The bars form two clusters, near 2 and near 4.5 minutes, with few eruptions between, while the Gaussian peaks near 3.5 minutes, in that gap."
+mu_ml <- mean(faithful$eruptions)
+sigma_ml <- sqrt(mean((faithful$eruptions - mu_ml)^2))
+
+ggplot(faithful, aes(x = eruptions)) +
+  geom_histogram(aes(y = after_stat(density)), binwidth = 0.25, boundary = 1.5) +
+  geom_function(fun = \(x) dnorm(x, mu_ml, sigma_ml))
+```
+
+###
+
+Only 12 eruptions, 4.4% of them, lasted between 2.5 and 3.5 minutes, yet the Gaussian puts 31% of its probability there and its peak in the middle of the gap. A weighted sum of two Gaussians, a *mixture*, captures the two clusters far better, and Chapter 9 shows how to fit one.
+
+### Exercise 5
+
+A histogram turns counts into a density: if $n_i$ of the $N$ points fall in bin $i$, of width $\Delta$, the density there is $p_i = n_i/(N\Delta)$ (the book's (2.241)).
+
+Replace the code in that chunk with a function, `hist_density()`, that takes the data and a bin width `delta` and returns a tibble with one row for each nonempty bin, starting at 1.5: the bin's left edge `left`, its count `n`, and `p`. Below the function, apply it to `eruptions` with `delta = 0.25`, and add a column with the densities that `hist()` reports for the same bins, closed on the left. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: density-estimation-5
+#| echo: false
+learnr2::question(
+  "A histogram turns counts into a density: if n_i of the N points fall in bin i, of width Delta, the density there is p_i = n_i / (N Delta) (the book's (2.241)). Replace the code in that chunk with a function, hist_density(), that takes the data and a bin width delta and returns a tibble with one row for each nonempty bin, starting at 1.5: the bin's left edge left, its count n, and p. Below the function, apply it to eruptions with delta = 0.25, and add a column with the densities that hist() reports for the same bins, closed on the left. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: density-estimation-5-answer
+#| echo: true
+hist_density <- function(data, delta, start = 1.5) {
+  tibble(left = start + delta * floor((data - start) / delta)) |>
+    count(left) |>
+    mutate(p = n / (sum(n) * delta))
+}
+
+h <- hist(faithful$eruptions, breaks = seq(1.5, 5.5, by = 0.25),
+          right = FALSE, plot = FALSE)
+
+hist_density(faithful$eruptions, 0.25) |>
+  left_join(tibble(left = head(h$breaks, -1), hist = h$density), by = "left")
+```
+
+###
+
+The two columns agree in all 15 bins, and the bars' areas, $p_i \Delta$, sum to 1. Once the counts are made, the 272 durations can be thrown away, which the methods that follow cannot do, since they keep every data point.
+
+### Exercise 6
+
+Keep `hist_density()`. Replace the rest of the chunk with a plot of the histogram estimates of `eruptions` for bin widths of 0.02, 0.25, and 1, with one panel for each width, stacked in a single column, and each panel with its own y-axis. Draw each bin as a bar spanning its width. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: density-estimation-6
+#| echo: false
+learnr2::question(
+  "Keep hist_density(). Replace the rest of the chunk with a plot of the histogram estimates of eruptions for bin widths of 0.02, 0.25, and 1, with one panel for each width, stacked in a single column, and each panel with its own y-axis. Draw each bin as a bar spanning its width. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: density-estimation-6-answer
+#| echo: true
+#| fig-alt: "Histogram density estimates of eruption duration, in three stacked panels for bin widths 0.02, 0.25, and 1. Width 0.02 gives a jagged row of thin spikes, width 0.25 shows two clear clusters near 2 and 4.5 minutes, and width 1 gives four wide bars with a low one between 2.5 and 3.5."
+hist_density <- function(data, delta, start = 1.5) {
+  tibble(left = start + delta * floor((data - start) / delta)) |>
+    count(left) |>
+    mutate(p = n / (sum(n) * delta))
+}
+
+tibble(delta = c(0.02, 0.25, 1)) |>
+  reframe(hist_density(faithful$eruptions, delta), .by = delta) |>
+  ggplot(aes(xmin = left, xmax = left + delta, ymin = 0, ymax = p)) +
+  geom_rect() +
+  facet_wrap(~ delta, ncol = 1, labeller = label_both, scales = "free_y")
+```
+
+###
+
+At a width of 0.02 the 272 durations scatter over 112 thin bins, and the spikes mostly record how the times were rounded. At a width of 1 the gap survives only because bin edges fall at 2.5 and 3.5: with edges at whole minutes the five bars hold 51, 46, 37, 134, and 4 eruptions, and the gap nearly vanishes.
+
+### Exercise 7
+
+A *kernel density estimate* places a Gaussian with standard deviation $h$ on every data point and averages them: $p(x) = \frac{1}{N}\sum_{n=1}^{N} \frac{1}{(2\pi h^2)^{1/2}} \exp\left\{-\frac{(x - x_n)^2}{2h^2}\right\}$ (the book's (2.250), in one dimension).
+
+Replace the code in that chunk with a function, `kde()`, that takes points `x`, the data, and `h`, and returns the estimate at each point. Below the function, make a table of `kde()` for `eruptions` with `h = 0.1` at `x` = 2, 3, and 4.5, with a second column that reads the same estimate off R's `density()`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: density-estimation-7
+#| echo: false
+learnr2::question(
+  "A kernel density estimate places a Gaussian with standard deviation h on every data point and averages them: p(x) = 1/N times the sum over n of (2 pi h^2)^(-1/2) exp(-(x - x_n)^2 / (2 h^2)) (the book's (2.250), in one dimension). Replace the code in that chunk with a function, kde(), that takes points x, the data, and h, and returns the estimate at each point. Below the function, make a table of kde() for eruptions with h = 0.1 at x = 2, 3, and 4.5, with a second column that reads the same estimate off R's density(). Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: density-estimation-7-answer
+#| echo: true
+kde <- function(x, data, h) {
+  map_dbl(x, \(x) mean(dnorm(x, data, h)))
+}
+
+d <- density(faithful$eruptions, bw = 0.1)
+
+tibble(x = c(2, 3, 4.5)) |>
+  mutate(ours = kde(x, faithful$eruptions, 0.1),
+         density = approx(d$x, d$y, x)$y)
+```
+
+###
+
+The columns agree to the printed digits, 0.500, 0.0303, and 0.621. `density()` is faster for long data because it spreads the points over a grid of 512 values and uses the fast Fourier transform, while our function, like the book's formula, visits all 272 points for every estimate.
+
+### Exercise 8
+
+Keep `kde()`. Replace the rest of the chunk with a table that counts the peaks of the estimate for `h` = 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, and 1. Count as a peak each point of a grid from 1 to 6 in steps of 0.01 at which the estimate is higher than at both of its neighbours. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: density-estimation-8
+#| echo: false
+learnr2::question(
+  "Keep kde(). Replace the rest of the chunk with a table that counts the peaks of the estimate for h = 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, and 1. Count as a peak each point of a grid from 1 to 6 in steps of 0.01 at which the estimate is higher than at both of its neighbours. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: density-estimation-8-answer
+#| echo: true
+kde <- function(x, data, h) {
+  map_dbl(x, \(x) mean(dnorm(x, data, h)))
+}
+
+count_peaks <- function(h) {
+  p <- kde(seq(1, 6, by = 0.01), faithful$eruptions, h)
+  sum(p > lag(p) & p > lead(p), na.rm = TRUE)
+}
+
+tibble(h = c(0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1)) |>
+  mutate(peaks = map_int(h, count_peaks))
+```
+
+###
+
+At $h = 0.01$ the estimate has 53 peaks, nearly one for every cluster of rounded values, from $h = 0.2$ to 0.5 it has two, and at $h = 1$ the two clusters merge into one. A small $h$ chases noise and a large one smooths away real structure, the same trade-off that the polynomial's order $M$ posed in Chapter 1.
+
+### Exercise 9
+
+Instead of fixing the width of the region around $x$ and counting the points inside it, you can fix the count $K$ and let the data set the width. The *K-nearest-neighbour* estimate is $p(x) = K/(NV)$ (the book's (2.246)), where, in one dimension, $V = 2r$ and $r$ is the distance from $x$ to its $K$th nearest data point.
+
+Keep `kde()`, and delete the rest of the chunk. Add a function, `knn_density()`, that takes points `x`, the data, and `K`, and returns this estimate at each point. Below it, make a table that shows, at `x` = 2, 3, and 4.5, `kde()` with `h = 0.1` and `knn_density()` with `K = 10`, both for `eruptions`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: density-estimation-9
+#| echo: false
+learnr2::question(
+  "Instead of fixing the width of the region around x and counting the points inside it, you can fix the count K and let the data set the width. The K-nearest-neighbour estimate is p(x) = K / (N V) (the book's (2.246)), where, in one dimension, V = 2r and r is the distance from x to its Kth nearest data point. Keep kde(), and delete the rest of the chunk. Add a function, knn_density(), that takes points x, the data, and K, and returns this estimate at each point. Below it, make a table that shows, at x = 2, 3, and 4.5, kde() with h = 0.1 and knn_density() with K = 10, both for eruptions. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: density-estimation-9-answer
+#| echo: true
+kde <- function(x, data, h) {
+  map_dbl(x, \(x) mean(dnorm(x, data, h)))
+}
+
+knn_density <- function(x, data, K) {
+  map_dbl(x, \(x) K / (length(data) * 2 * sort(abs(data - x))[K]))
+}
+
+tibble(x = c(2, 3, 4.5)) |>
+  mutate(kde = kde(x, faithful$eruptions, 0.1),
+         knn = knn_density(x, faithful$eruptions, 10))
+```
+
+###
+
+At $x = 2$ the tenth nearest duration is only 0.017 minutes away, because so many times share rounded values, so the nearest-neighbour estimate, 1.08, is more than twice the kernel's 0.500. Its window narrows where points crowd and widens where they are sparse, which no single kernel width $h$ can do.
+
+### Exercise 10
+
+A density must integrate to 1. Keep both functions. Replace the table with one that approximates the integral of each estimate, `kde()` with `h = 0.1` and `knn_density()` with `K = 10`, over the range 0 to 10 and over the range -100 to 100. Approximate each integral by summing the estimate over a grid with steps of 0.01 and multiplying by 0.01. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: density-estimation-10
+#| echo: false
+learnr2::question(
+  "A density must integrate to 1. Keep both functions. Replace the table with one that approximates the integral of each estimate, kde() with h = 0.1 and knn_density() with K = 10, over the range 0 to 10 and over the range -100 to 100. Approximate each integral by summing the estimate over a grid with steps of 0.01 and multiplying by 0.01. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: density-estimation-10-answer
+#| echo: true
+kde <- function(x, data, h) {
+  map_dbl(x, \(x) mean(dnorm(x, data, h)))
+}
+
+knn_density <- function(x, data, K) {
+  map_dbl(x, \(x) K / (length(data) * 2 * sort(abs(data - x))[K]))
+}
+
+tibble(from = c(0, -100), to = c(10, 100)) |>
+  mutate(grid = map2(from, to, \(from, to) seq(from, to, by = 0.01)),
+         kde = map_dbl(grid, \(g) sum(kde(g, faithful$eruptions, 0.1)) * 0.01),
+         knn = map_dbl(grid, \(g) sum(knn_density(g, faithful$eruptions, 10)) * 0.01)) |>
+  select(-grid)
+```
+
+###
+
+The kernel estimate integrates to 1 over both ranges, but the nearest-neighbour estimate gives 1.25 and then 1.38. Far from the data its window grows only in proportion to the distance, so the estimate fades like $1/|x|$ and its integral grows without limit: it is not a proper density.
+
+### Exercise 11
+
+Choosing $h$ is a question of model complexity, as choosing $M$ was in Chapter 1, and it can be settled the same way, on data the estimate has not seen.
+
+Keep `kde()` and delete `knn_density()`. Replace the table with code that sets the seed to 1, puts a random 136 of the 272 durations in `train` and the other 136 in `test`, and then makes a table that shows, for `h` = 0.01, 0.02, 0.05, 0.1, 0.15, 0.2, 0.5, and 1, the average log density that the estimate built from `train` gives to the points in `test`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: density-estimation-11
+#| echo: false
+learnr2::question(
+  "Choosing h is a question of model complexity, as choosing M was in Chapter 1, and it can be settled the same way, on data the estimate has not seen. Keep kde() and delete knn_density(). Replace the table with code that sets the seed to 1, puts a random 136 of the 272 durations in train and the other 136 in test, and then makes a table that shows, for h = 0.01, 0.02, 0.05, 0.1, 0.15, 0.2, 0.5, and 1, the average log density that the estimate built from train gives to the points in test. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: density-estimation-11-answer
+#| echo: true
+kde <- function(x, data, h) {
+  map_dbl(x, \(x) mean(dnorm(x, data, h)))
+}
+
+set.seed(1)
+in_train <- sample(272, 136)
+train <- faithful$eruptions[in_train]
+test <- faithful$eruptions[-in_train]
+
+tibble(h = c(0.01, 0.02, 0.05, 0.1, 0.15, 0.2, 0.5, 1)) |>
+  mutate(test_log_density = map_dbl(h, \(h) mean(log(kde(test, train, h)))))
+```
+
+###
+
+The held-out log density peaks at -1.02 for $h$ between 0.1 and 0.15 and falls away on both sides, most steeply at small $h$, where a test point that lands between training points gets almost no density. R offers rules for this choice too: `bw.SJ()` picks 0.140 for all 272 durations, while the default rule, `bw.nrd0()`, picks 0.335, because it assumes a roughly Gaussian shape.
+
+### Exercise 12
+
+Keep `kde()`. Replace the rest of the chunk with a plot of the kernel estimate for all 272 durations, for `x` from 1 to 6 minutes, with `h` = 0.02, 0.15, and 1, and one panel for each `h`, stacked in a single column. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: density-estimation-12
+#| echo: false
+learnr2::question(
+  "Keep kde(). Replace the rest of the chunk with a plot of the kernel estimate for all 272 durations, for x from 1 to 6 minutes, with h = 0.02, 0.15, and 1, and one panel for each h, stacked in a single column. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: density-estimation-12-answer
+#| echo: true
+#| fig-alt: "Kernel density estimates of eruption duration from 1 to 6 minutes, in three stacked panels for h = 0.02, 0.15, and 1, on a shared y-axis. The h = 0.02 curve is a jagged line of dozens of small peaks, the h = 0.15 curve has two smooth peaks, and the h = 1 curve is one low, broad hump."
+kde <- function(x, data, h) {
+  map_dbl(x, \(x) mean(dnorm(x, data, h)))
+}
+
+tibble(h = c(0.02, 0.15, 1)) |>
+  reframe(x = seq(1, 6, by = 0.01),
+          density = kde(x, faithful$eruptions, h),
+          .by = h) |>
+  ggplot(aes(x = x, y = density)) +
+  geom_line() +
+  facet_wrap(~ h, ncol = 1)
+```
+
+###
+
+At $h = 0.02$ the curve is jagged with peaks at the rounded values, at $h = 0.15$ it has two smooth peaks, at 1.9 and 4.45 minutes, and at $h = 1$ it is a single hump that peaks at 4.14 minutes. The shared y-axis squashes that hump, whose top is about a quarter as high as the first curve's tallest peak.
+
+### Exercise 13
+
+Improve the plot. Label each panel with its value of `h`, give each panel its own y-axis, and give the plot a minimal theme. Remove the y-axis text and ticks, since the height of a density is hard to read. Add a title, an x-axis label, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: density-estimation-13
+#| echo: false
+learnr2::question(
+  "Improve the plot. Label each panel with its value of h, give each panel its own y-axis, and give the plot a minimal theme. Remove the y-axis text and ticks, since the height of a density is hard to read. Add a title, an x-axis label, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: density-estimation-13-answer
+#| echo: true
+#| fig-alt: "Kernel density estimates of Old Faithful eruption durations, in three stacked panels for h = 0.02, 0.15, and 1, each with its own vertical scale. A small h turns the rounding of the recorded times into spikes, a large h merges the two clusters into one hump, and h = 0.15, which held-out data favor, shows two clean peaks."
+kde <- function(x, data, h) {
+  map_dbl(x, \(x) mean(dnorm(x, data, h)))
+}
+
+tibble(h = c(0.02, 0.15, 1)) |>
+  reframe(x = seq(1, 6, by = 0.01),
+          density = kde(x, faithful$eruptions, h),
+          .by = h) |>
+  ggplot(aes(x = x, y = density)) +
+  geom_line() +
+  facet_wrap(~ h, ncol = 1, labeller = label_both, scales = "free_y") +
+  theme_minimal() +
+  theme(axis.text.y = element_blank(),
+        axis.ticks.y = element_blank()) +
+  labs(
+    title = "Kernel Density Estimates of Eruption Duration, by Bandwidth",
+    subtitle = "A small h turns the rounding of the recorded times into spikes, and a large h\nmerges the two clusters, while held-out data favor h near 0.15",
+    x = "Eruption duration (minutes)",
+    y = NULL,
+    caption = "Source: Old Faithful geyser, 272 eruptions (R's faithful data)"
+  )
+```
+
+###
+
+Kernel and nearest-neighbour estimates must keep the whole data set and search it for every estimate, and a histogram in $D$ dimensions needs $M^D$ bins, so none of these methods scales well. The book ends the chapter looking for models that are flexible yet whose complexity does not grow with the size of the data, which later chapters supply.
+
+## Summary
+
+This tutorial covered Chapter 2: Probability Distributions from [*Pattern Recognition and Machine Learning*](https://www.microsoft.com/en-us/research/people/cmbishop/prml-book/) by Christopher M. Bishop. You estimated the chance that a bent coin lands heads, first by maximum likelihood and then with a beta prior updated one flip at a time, and you estimated the density of eruption times at the Old Faithful geyser with a Gaussian, histograms, kernels, and nearest neighbours, watching how the amount of smoothing changed the picture.
+
+For more on Bayesian inference about a coin's bias, read Chapter 3 of [*Information Theory, Inference, and Learning Algorithms*](https://www.inference.org.uk/itila/book.html) by David MacKay. For kernel density estimation and the choice of its width, read Section 6.6 of [*The Elements of Statistical Learning*](https://hastie.su.domains/ElemStatLearn/) by Trevor Hastie, Robert Tibshirani, and Jerome Friedman.
+
+### Exercise 1
+
+Render one last time. Your page should show your two plots. Commit and push.
+
+Open your repo on GitHub, click `analysis.qmd`, and paste the URL of that page below.
+
+```{r}
+#| label: summary-1
+#| echo: false
+learnr2::question(
+  "Render one last time. Your page should show your two plots. Commit and push. Open your repo on GitHub, click analysis.qmd, and paste the URL of that page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://github.com/your-github-username/probability-distributions/blob/main/analysis.qmd
+```
+
+###
+
+Average a Gaussian over a gamma distribution of precisions and you get *Student's t-distribution*, whose tails are heavier than a Gaussian's. That makes its maximum likelihood fit *robust*: a few outliers barely move it, while they drag a Gaussian fit, and least squares with it, far off course.
+
+### Exercise 2
+
+Publish your analysis to GitHub Pages. In a bash Terminal, run:
+
+```bash
+quarto publish gh-pages analysis.qmd
+```
+
+Paste the URL of your published page below.
+
+```{r}
+#| label: summary-2
+#| echo: false
+learnr2::question(
+  "Publish your analysis to GitHub Pages. In a bash Terminal, run: quarto publish gh-pages analysis.qmd. Paste the URL of your published page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://your-github-username.github.io/probability-distributions/
+```
+
+###
+
+Angles, such as wind directions, need distributions of their own: a naive average of 1° and 359° is 180°, though both point almost due north. The book averages the angles as points on a unit circle and introduces the *von Mises* distribution, a Gaussian-like density on the circle whose concentration parameter plays the role of a precision.
+
+## Your Answers
+
+```{r}
+#| label: your-answers-1
+#| echo: false
+learnr2::question(
+  "How many minutes, approximately, did it take you to complete this
+  tutorial? For example, an hour and a half would be 90 minutes.",
+  type = "reflection_editable",
+  validate = "integer"
+)
+```
+
+```{r}
+#| label: your-answers-2
+#| echo: false
+learnr2::download_answers_button(filename_prefix = "probability-distributions")
+```
