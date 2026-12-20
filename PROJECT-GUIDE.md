@@ -210,6 +210,12 @@ tutorial's findings when it is pushed.
   but cannot tilt (sd of mu 0.238 at every tau). Variational logistic regression
   (30 points): the bound rises every iteration; its slope (1.60) is nearer the
   exact 1.69 than Laplace's 1.53, but its sd (0.27) is far below the exact 0.47.
+- **Chapter 11.** Gamma(10, 1) target with a Cauchy proposal: at every proposal
+  width, importance sampling's effective share beats rejection's acceptance rate
+  (best 77.0% at b = 2 against 59.2% at b = 3.36; the book's b = sqrt(19) gives
+  54.2%). Correlated bivariate Gaussian: Metropolis's effective sample size peaks
+  at a step of 2 though acceptance falls; Gibbs follows n(1 - rho²)/(1 + rho²),
+  from 10,000 at rho = 0 to 125 at 0.99, about ten times Metropolis.
 
 ## Departures from the guide
 

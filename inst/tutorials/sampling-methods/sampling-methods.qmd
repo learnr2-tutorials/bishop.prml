@@ -1,0 +1,1676 @@
+---
+title: "Sampling Methods"
+subtitle: "Inverse transforms, rejection and importance sampling, and the Metropolis and Gibbs samplers."
+format: live-html
+engine: knitr
+toc: true
+toc-depth: 2
+learnr2:
+  ordering: 11
+---
+
+{{< include _extensions/r-wasm/live/_knitr.qmd >}}
+
+```{r}
+#| label: setup
+#| include: false
+library(tidyverse)
+library(coda)
+library(mcmc)
+knitr::opts_chunk$set(out.width = "90%")
+```
+
+## Student Information
+
+```{r}
+#| label: student-information-1
+#| echo: false
+learnr2::student_info()
+```
+
+## Introduction
+
+This tutorial covers Chapter 11: Sampling Methods from [*Pattern Recognition and Machine Learning*](https://www.microsoft.com/en-us/research/people/cmbishop/prml-book/) by Christopher M. Bishop. You will turn uniform random numbers into draws from other distributions, sample a gamma distribution by rejection and by importance weighting and see which wastes less, and then write Metropolis and Gibbs samplers for a correlated Gaussian and measure how much each one's draws are really worth.
+
+### Exercise 1
+
+You should be doing this tutorial in a repo named `sampling-methods`. If you are not, create one and then connect to it.
+
+Create a new file, `analysis.qmd`, with the title `"Sampling Methods"` and your name as the author. In a bash Terminal, render it:
+
+```bash
+quarto render analysis.qmd
+```
+
+Open `analysis.html` with Live Server (right-click it in the Explorer → **Open with Live Server**) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to "Render" when we want you to take these steps.
+
+Create a `.gitignore` with `analysis_files` followed by a blank line. Commit and push. Use AI however you like.
+
+If `show_file()` fails, it is probably because you have not yet loaded `library(learnr2)` in the R Terminal.
+
+In the R Terminal, run `show_file(".gitignore")`. CP/CR.
+
+```{r}
+#| label: introduction-1
+#| echo: false
+learnr2::question(
+  "You should be doing this tutorial in a repo named sampling-methods. If you are not, create one and then connect to it. Create a new file, analysis.qmd, with the title \"Sampling Methods\" and your name as the author. In a bash Terminal, render it: quarto render analysis.qmd Open analysis.html with Live Server (right-click it in the Explorer → Open with Live Server) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to \"Render\" when we want you to take these steps. Create a .gitignore with analysis_files followed by a blank line. Commit and push. Use AI however you like. If show_file() fails, it is probably because you have not yet loaded library(learnr2) in the R Terminal. In the R Terminal, run show_file(\".gitignore\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_files
+```
+
+###
+
+What we usually want from a distribution is an expectation, $\mathbb{E}[f] = \int f(\mathbf{z})p(\mathbf{z})\,\mathrm{d}\mathbf{z}$ (the book's (11.1)), and sampling replaces the integral with the average of $f$ over $L$ independent draws (11.2). That average has the variance of $f$ divided by $L$, whatever the dimension of $\mathbf{z}$, so a modest number of truly independent draws can be enough.
+
+### Exercise 2
+
+Add a chunk to `analysis.qmd` that loads the **[tidyverse](https://www.tidyverse.org/)**, **[coda](https://cran.r-project.org/package=coda)**, and **[mcmc](https://cran.r-project.org/package=mcmc)** packages, with `#| message: false` so the startup messages stay out of the rendered page. Add `execute: echo: false` to the YAML header. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: introduction-2
+#| echo: false
+learnr2::question(
+  "Add a chunk to analysis.qmd that loads the tidyverse, coda, and mcmc packages, with #| message: false so the startup messages stay out of the rendered page. Add execute: echo: false to the YAML header. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+library(tidyverse)
+library(coda)
+library(mcmc)
+```
+
+###
+
+**coda** summarizes and diagnoses the output of any Markov chain sampler, and **mcmc** runs Metropolis samplers. For real models, analysts more often hand the sampling to Stan, through **[rstan](https://mc-stan.org/rstan/)** or **[cmdstanr](https://mc-stan.org/cmdstanr/)**, or to **[nimble](https://r-nimble.org/)**.
+
+## Basic sampling algorithms
+
+Every method in the chapter starts from a supply of random numbers spread uniformly over (0, 1). You will turn them into draws from other distributions in three ways: by inverting a cumulative distribution function, by throwing some draws away, and by weighting them.
+
+### Exercise 1
+
+The exponential distribution $p(y) = \lambda \exp(-\lambda y)$ (the book's (11.7)) has cumulative distribution function $h(y) = 1 - \exp(-\lambda y)$. If $z$ is uniform on (0, 1), then $y = h^{-1}(z)$, the solution of $z = h(y)$, is an exponential draw (the book's (11.6)).
+
+Add a chunk with a function, `sample_exp()`, that takes a number of draws `n` and a rate `lambda` and returns `n` exponential draws made this way. Then set the seed to 1 and use `sample_exp()` to make `exp_draws`, a tibble with one column, `y`, holding 10,000 draws with $\lambda = 0.5$. Print `exp_draws`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: basic-sampling-algorithms-1
+#| echo: false
+learnr2::question(
+  "The exponential distribution p(y) = lambda exp(-lambda y) (the book's (11.7)) has cumulative distribution function h(y) = 1 - exp(-lambda y). If z is uniform on (0, 1), then y = h^-1(z), the solution of z = h(y), is an exponential draw (the book's (11.6)). Add a chunk with a function, sample_exp(), that takes a number of draws n and a rate lambda and returns n exponential draws made this way. Then set the seed to 1 and use sample_exp() to make exp_draws, a tibble with one column, y, holding 10,000 draws with lambda = 0.5. Print exp_draws. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: basic-sampling-algorithms-1-answer
+#| echo: true
+sample_exp <- function(n, lambda) {
+  -log(1 - runif(n)) / lambda
+}
+
+set.seed(1)
+exp_draws <- tibble(y = sample_exp(10000, 0.5))
+
+exp_draws
+```
+
+###
+
+The first draw, 0.617, came from the uniform number 0.266, because 26.6% of this exponential's probability lies below 0.617. Inverting the cumulative distribution function works for any distribution whose $h(y)$ can be written down and inverted, which is a short list.
+
+### Exercise 2
+
+Below the code that makes `exp_draws`, replace the line that prints it with a table that compares the 10%, 50%, 90%, and 99% quantiles of `y` with the same quantiles of 10,000 draws from `rexp()` with the same rate, made right after setting the seed to 1 again, and with the exact quantiles of the exponential distribution. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: basic-sampling-algorithms-2
+#| echo: false
+learnr2::question(
+  "Below the code that makes exp_draws, replace the line that prints it with a table that compares the 10%, 50%, 90%, and 99% quantiles of y with the same quantiles of 10,000 draws from rexp() with the same rate, made right after setting the seed to 1 again, and with the exact quantiles of the exponential distribution. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: basic-sampling-algorithms-2-answer
+#| echo: true
+sample_exp <- function(n, lambda) {
+  -log(1 - runif(n)) / lambda
+}
+
+set.seed(1)
+exp_draws <- tibble(y = sample_exp(10000, 0.5))
+
+set.seed(1)
+tibble(p = c(0.1, 0.5, 0.9, 0.99)) |>
+  mutate(ours = quantile(exp_draws$y, p),
+         rexp = quantile(rexp(10000, 0.5), p),
+         exact = qexp(p, 0.5))
+```
+
+###
+
+All three columns agree to within sampling error, but the first two differ even though both started from seed 1: `rexp()` does not invert the cumulative distribution function, and uses a method from Ahrens and Dieter (1972), according to its help page. R's default normal generator, by contrast, does work by inversion, as `RNGkind()` reports.
+
+### Exercise 3
+
+The Cauchy distribution with center $c$ and scale $b$ (the book's (11.8), stretched and shifted as in (11.16)) has cumulative distribution function $\frac{1}{2} + \frac{1}{\pi}\arctan\{(y - c)/b\}$, so the same trick gives $y = c + b \tan\{\pi(z - \frac{1}{2})\}$.
+
+Replace the code in that chunk with a function, `sample_cauchy()`, that takes `n`, a center `c`, and a scale `b` and returns `n` Cauchy draws made this way. Set the seed to 1 and make 10,000 draws with $c = 9$ and $b = \sqrt{19}$, values you will need in a moment. Then make a table that compares their 1%, 25%, 50%, 75%, and 99% quantiles with those of 10,000 draws from `rcauchy()`, made right after setting the seed to 1 again, and with the exact quantiles. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: basic-sampling-algorithms-3
+#| echo: false
+learnr2::question(
+  "The Cauchy distribution with center c and scale b (the book's (11.8), stretched and shifted as in (11.16)) has cumulative distribution function 1/2 + (1/pi) arctan((y - c)/b), so the same trick gives y = c + b tan(pi (z - 1/2)). Replace the code in that chunk with a function, sample_cauchy(), that takes n, a center c, and a scale b and returns n Cauchy draws made this way. Set the seed to 1 and make 10,000 draws with c = 9 and b = sqrt(19), values you will need in a moment. Then make a table that compares their 1%, 25%, 50%, 75%, and 99% quantiles with those of 10,000 draws from rcauchy(), made right after setting the seed to 1 again, and with the exact quantiles. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: basic-sampling-algorithms-3-answer
+#| echo: true
+sample_cauchy <- function(n, c, b) {
+  c + b * tan(pi * (runif(n) - 0.5))
+}
+
+set.seed(1)
+cauchy_draws <- sample_cauchy(10000, 9, sqrt(19))
+
+set.seed(1)
+tibble(p = c(0.01, 0.25, 0.5, 0.75, 0.99)) |>
+  mutate(ours = quantile(cauchy_draws, p),
+         rcauchy = quantile(rcauchy(10000, 9, sqrt(19)), p),
+         exact = qcauchy(p, 9, sqrt(19)))
+```
+
+###
+
+The quartiles match, but the exact 1% and 99% quantiles sit at -130 and 148, more than 30 scales from the center, because the Cauchy's tails are so heavy that it has no mean at all. `rcauchy()` also uses inversion, computing $c + b\tan(\pi z)$, the same curve shifted by half a period, so it turns the same uniform numbers into different draws from the same distribution.
+
+### Exercise 4
+
+Rejection sampling needs only an unnormalized density, $\widetilde{p}(z)$. The target here is the gamma distribution with shape $a = 10$ and rate 1 (the book's (11.15)), so $\widetilde{p}(z) = z^9 e^{-z}$ for $z > 0$ and 0 otherwise, and its normalizing constant is $Z_p = \Gamma(10) = 362{,}880$. The proposal $q(z)$ is the Cauchy density with center 9 and scale $b$, and the constant $k$ must be large enough that $kq(z) \geq \widetilde{p}(z)$ for every $z$.
+
+Keep `sample_cauchy()`. Replace the rest of the chunk with a function, `p_tilde()`, that returns $\widetilde{p}(z)$, and a function, `find_k()`, that takes a Cauchy scale `b` and returns the smallest valid $k$: the largest value of $\widetilde{p}(z)/q(z)$ over a fine grid of $z$ from 0 to 100. Print `find_k(sqrt(19))`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: basic-sampling-algorithms-4
+#| echo: false
+learnr2::question(
+  "Rejection sampling needs only an unnormalized density, p~(z). The target here is the gamma distribution with shape a = 10 and rate 1 (the book's (11.15)), so p~(z) = z^9 e^(-z) for z > 0 and 0 otherwise, and its normalizing constant is Z_p = Gamma(10) = 362,880. The proposal q(z) is the Cauchy density with center 9 and scale b, and the constant k must be large enough that k q(z) >= p~(z) for every z. Keep sample_cauchy(). Replace the rest of the chunk with a function, p_tilde(), that returns p~(z), and a function, find_k(), that takes a Cauchy scale b and returns the smallest valid k: the largest value of p~(z)/q(z) over a fine grid of z from 0 to 100. Print find_k(sqrt(19)). Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: basic-sampling-algorithms-4-answer
+#| echo: true
+sample_cauchy <- function(n, c, b) {
+  c + b * tan(pi * (runif(n) - 0.5))
+}
+
+p_tilde <- function(z) {
+  if_else(z > 0, z^9 * exp(-z), 0)
+}
+
+find_k <- function(b) {
+  z <- seq(0.01, 100, by = 0.01)
+  max(p_tilde(z) / dcauchy(z, 9, b))
+}
+
+find_k(sqrt(19))
+```
+
+###
+
+$k$ is 654,725, so by the book's (11.14) the sampler should accept $Z_p/k$ = 362,880/654,725 = 55.4% of its proposals. The smallest valid $k$ is set by the highest point of the ratio $\widetilde{p}(z)/q(z)$, here at $z = 9$, and a search that finds only a lower, local peak gives an envelope that dips below the target somewhere and a sampler that is quietly wrong.
+
+### Exercise 5
+
+Keep the three functions. Replace the last line with a plot of $\widetilde{p}(z)$ and of the envelope $kq(z)$, with $b = \sqrt{19}$ and $k$ from `find_k()`, as two curves of different colors over $z$ from 0 to 30. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: basic-sampling-algorithms-5
+#| echo: false
+learnr2::question(
+  "Keep the three functions. Replace the last line with a plot of p~(z) and of the envelope k q(z), with b = sqrt(19) and k from find_k(), as two curves of different colors over z from 0 to 30. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: basic-sampling-algorithms-5-answer
+#| echo: true
+#| fig-alt: "Line chart of two curves over z from 0 to 30: the unnormalized gamma density and the scaled Cauchy envelope above it. The curves touch at their shared peak near z = 9, and the envelope sits well above the gamma curve in both tails."
+sample_cauchy <- function(n, c, b) {
+  c + b * tan(pi * (runif(n) - 0.5))
+}
+
+p_tilde <- function(z) {
+  if_else(z > 0, z^9 * exp(-z), 0)
+}
+
+find_k <- function(b) {
+  z <- seq(0.01, 100, by = 0.01)
+  max(p_tilde(z) / dcauchy(z, 9, b))
+}
+
+tibble(z = seq(0, 30, by = 0.1)) |>
+  mutate(target = p_tilde(z),
+         envelope = find_k(sqrt(19)) * dcauchy(z, 9, sqrt(19))) |>
+  pivot_longer(-z, names_to = "curve", values_to = "density") |>
+  ggplot(aes(x = z, y = density, color = curve)) +
+  geom_line()
+```
+
+###
+
+The envelope touches the target at its peak, $z = 9$, and the area between the two curves, 44.6% of the area under the envelope, is where proposals get rejected. For log-concave targets like this one, *adaptive rejection sampling* builds the envelope from tangent lines to $\ln p(z)$ and tightens it each time it rejects a proposal (the book's Section 11.1.3).
+
+### Exercise 6
+
+Each step of rejection sampling draws $z_0$ from $q(z)$, then draws $u_0$ uniformly between 0 and $kq(z_0)$, and keeps $z_0$ only if $u_0 \leq \widetilde{p}(z_0)$.
+
+Keep the three functions. Add a function, `sample_reject()`, that takes a number of proposals `L` and a Cauchy scale `b`, makes `L` proposals this way, and returns the values of $z_0$ that it keeps. Replace the plot with code that sets the seed to 1, runs `sample_reject()` with 10,000 proposals and $b = \sqrt{19}$, saves the result as `gamma_draws`, and shows how many proposals were accepted and what share of the 10,000 that is. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: basic-sampling-algorithms-6
+#| echo: false
+learnr2::question(
+  "Each step of rejection sampling draws z_0 from q(z), then draws u_0 uniformly between 0 and k q(z_0), and keeps z_0 only if u_0 <= p~(z_0). Keep the three functions. Add a function, sample_reject(), that takes a number of proposals L and a Cauchy scale b, makes L proposals this way, and returns the values of z_0 that it keeps. Replace the plot with code that sets the seed to 1, runs sample_reject() with 10,000 proposals and b = sqrt(19), saves the result as gamma_draws, and shows how many proposals were accepted and what share of the 10,000 that is. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: basic-sampling-algorithms-6-answer
+#| echo: true
+sample_cauchy <- function(n, c, b) {
+  c + b * tan(pi * (runif(n) - 0.5))
+}
+
+p_tilde <- function(z) {
+  if_else(z > 0, z^9 * exp(-z), 0)
+}
+
+find_k <- function(b) {
+  z <- seq(0.01, 100, by = 0.01)
+  max(p_tilde(z) / dcauchy(z, 9, b))
+}
+
+sample_reject <- function(L, b) {
+  z0 <- sample_cauchy(L, 9, b)
+  u0 <- runif(L, 0, find_k(b) * dcauchy(z0, 9, b))
+  z0[u0 <= p_tilde(z0)]
+}
+
+set.seed(1)
+gamma_draws <- sample_reject(10000, sqrt(19))
+
+tibble(accepted = length(gamma_draws), share = accepted / 10000)
+```
+
+###
+
+The sampler accepted 5,424 of 10,000 proposals, 54.2%, close to the 55.4% that (11.14) predicts. The acceptance rate shrinks exponentially with dimension: in the book's example, a Gaussian envelope only 1% wider than a Gaussian target in 1,000 dimensions accepts $1.01^{-1000}$ of its proposals, about 1 in 21,000.
+
+### Exercise 7
+
+Below the code that makes `gamma_draws`, replace the table with one that compares the 1%, 10%, 50%, 90%, and 99% quantiles of `gamma_draws` with those of as many draws from `rgamma()`, made right after setting the seed to 1 again, and with the exact quantiles of the gamma distribution with shape 10 and rate 1. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: basic-sampling-algorithms-7
+#| echo: false
+learnr2::question(
+  "Below the code that makes gamma_draws, replace the table with one that compares the 1%, 10%, 50%, 90%, and 99% quantiles of gamma_draws with those of as many draws from rgamma(), made right after setting the seed to 1 again, and with the exact quantiles of the gamma distribution with shape 10 and rate 1. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: basic-sampling-algorithms-7-answer
+#| echo: true
+sample_cauchy <- function(n, c, b) {
+  c + b * tan(pi * (runif(n) - 0.5))
+}
+
+p_tilde <- function(z) {
+  if_else(z > 0, z^9 * exp(-z), 0)
+}
+
+find_k <- function(b) {
+  z <- seq(0.01, 100, by = 0.01)
+  max(p_tilde(z) / dcauchy(z, 9, b))
+}
+
+sample_reject <- function(L, b) {
+  z0 <- sample_cauchy(L, 9, b)
+  u0 <- runif(L, 0, find_k(b) * dcauchy(z0, 9, b))
+  z0[u0 <= p_tilde(z0)]
+}
+
+set.seed(1)
+gamma_draws <- sample_reject(10000, sqrt(19))
+
+set.seed(1)
+tibble(p = c(0.01, 0.1, 0.5, 0.9, 0.99)) |>
+  mutate(ours = quantile(gamma_draws, p),
+         rgamma = quantile(rgamma(length(gamma_draws), 10), p),
+         exact = qgamma(p, 10))
+```
+
+###
+
+Every quantile of the accepted draws is within 0.2 of the exact value, as are those of `rgamma()`. R's `rgamma()` is itself a rejection sampler: its help page credits "a modified rejection technique" from Ahrens and Dieter (1982).
+
+### Exercise 8
+
+Importance sampling keeps every proposal and weights it instead. With weights $\widetilde{r}_l = \widetilde{p}(z^{(l)})/q(z^{(l)})$, the average of the $\widetilde{r}_l$ estimates $Z_p$ (the book's (11.21)), and the normalized weights $w_l = \widetilde{r}_l / \sum_m \widetilde{r}_m$ estimate an expectation as $\mathbb{E}[f] \simeq \sum_l w_l f(z^{(l)})$ (the book's (11.22) and (11.23)).
+
+Keep the four functions. Add a function, `importance()`, that takes `L` and `b`, makes `L` Cauchy proposals, and returns a tibble with two columns: the estimate of $Z_p$, and the estimate of the mean of $z$. Replace the code below the functions with code that sets the seed to 1 and runs `importance()` with 10,000 proposals and $b = \sqrt{19}$. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: basic-sampling-algorithms-8
+#| echo: false
+learnr2::question(
+  "Importance sampling keeps every proposal and weights it instead. With weights r~_l = p~(z_l)/q(z_l), the average of the r~_l estimates Z_p (the book's (11.21)), and the normalized weights w_l = r~_l / sum_m r~_m estimate an expectation as E[f] = sum_l w_l f(z_l) (the book's (11.22) and (11.23)). Keep the four functions. Add a function, importance(), that takes L and b, makes L Cauchy proposals, and returns a tibble with two columns: the estimate of Z_p, and the estimate of the mean of z. Replace the code below the functions with code that sets the seed to 1 and runs importance() with 10,000 proposals and b = sqrt(19). Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: basic-sampling-algorithms-8-answer
+#| echo: true
+sample_cauchy <- function(n, c, b) {
+  c + b * tan(pi * (runif(n) - 0.5))
+}
+
+p_tilde <- function(z) {
+  if_else(z > 0, z^9 * exp(-z), 0)
+}
+
+find_k <- function(b) {
+  z <- seq(0.01, 100, by = 0.01)
+  max(p_tilde(z) / dcauchy(z, 9, b))
+}
+
+sample_reject <- function(L, b) {
+  z0 <- sample_cauchy(L, 9, b)
+  u0 <- runif(L, 0, find_k(b) * dcauchy(z0, 9, b))
+  z0[u0 <= p_tilde(z0)]
+}
+
+importance <- function(L, b) {
+  z <- sample_cauchy(L, 9, b)
+  r <- p_tilde(z) / dcauchy(z, 9, b)
+  w <- r / sum(r)
+  tibble(Z_p = mean(r), mean_z = sum(w * z))
+}
+
+set.seed(1)
+importance(10000, sqrt(19))
+```
+
+###
+
+The weights estimate $Z_p$ as 358,780, 1.1% below the true $\Gamma(10)$ = 362,880, and the mean of $z$ as 9.96, against a true mean of 10. Resampling the proposals with probabilities $w_l$ turns them into approximate draws from $p(z)$, a method called *sampling-importance-resampling*, which needs no $k$ at all (the book's Section 11.1.5).
+
+### Exercise 9
+
+The *effective sample size* of a set of normalized weights is $1 / \sum_l w_l^2$. It equals $L$ when every weight is the same, and 1 when a single weight holds everything.
+
+Give the tibble that `importance()` returns a third column, `ess`, holding the effective sample size. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: basic-sampling-algorithms-9
+#| echo: false
+learnr2::question(
+  "The effective sample size of a set of normalized weights is 1 / sum_l w_l^2. It equals L when every weight is the same, and 1 when a single weight holds everything. Give the tibble that importance() returns a third column, ess, holding the effective sample size. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: basic-sampling-algorithms-9-answer
+#| echo: true
+sample_cauchy <- function(n, c, b) {
+  c + b * tan(pi * (runif(n) - 0.5))
+}
+
+p_tilde <- function(z) {
+  if_else(z > 0, z^9 * exp(-z), 0)
+}
+
+find_k <- function(b) {
+  z <- seq(0.01, 100, by = 0.01)
+  max(p_tilde(z) / dcauchy(z, 9, b))
+}
+
+sample_reject <- function(L, b) {
+  z0 <- sample_cauchy(L, 9, b)
+  u0 <- runif(L, 0, find_k(b) * dcauchy(z0, 9, b))
+  z0[u0 <= p_tilde(z0)]
+}
+
+importance <- function(L, b) {
+  z <- sample_cauchy(L, 9, b)
+  r <- p_tilde(z) / dcauchy(z, 9, b)
+  w <- r / sum(r)
+  tibble(Z_p = mean(r), mean_z = sum(w * z), ess = 1 / sum(w^2))
+}
+
+set.seed(1)
+importance(10000, sqrt(19))
+```
+
+###
+
+The 10,000 weighted proposals are worth 6,181 equally weighted draws, more than the 5,424 that rejection kept from as many proposals. The book warns that a proposal that is small where $p(z)f(z)$ is large can give a badly wrong estimate whose weights look perfectly healthy, so a large effective sample size does not prove an estimate right.
+
+### Exercise 10
+
+Keep the five functions. Replace the code below them with code that sets the seed to 1 and makes `results`: for 25 Cauchy scales $b$ from 0.5 to 32, evenly spaced on a logarithmic scale, the share of 10,000 proposals that `sample_reject()` accepts and the effective sample size of `importance()` with 10,000 proposals, as a share of 10,000. Give `results` one row for each scale and method. Print `results`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: basic-sampling-algorithms-10
+#| echo: false
+learnr2::question(
+  "Keep the five functions. Replace the code below them with code that sets the seed to 1 and makes results: for 25 Cauchy scales b from 0.5 to 32, evenly spaced on a logarithmic scale, the share of 10,000 proposals that sample_reject() accepts and the effective sample size of importance() with 10,000 proposals, as a share of 10,000. Give results one row for each scale and method. Print results. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: basic-sampling-algorithms-10-answer
+#| echo: true
+sample_cauchy <- function(n, c, b) {
+  c + b * tan(pi * (runif(n) - 0.5))
+}
+
+p_tilde <- function(z) {
+  if_else(z > 0, z^9 * exp(-z), 0)
+}
+
+find_k <- function(b) {
+  z <- seq(0.01, 100, by = 0.01)
+  max(p_tilde(z) / dcauchy(z, 9, b))
+}
+
+sample_reject <- function(L, b) {
+  z0 <- sample_cauchy(L, 9, b)
+  u0 <- runif(L, 0, find_k(b) * dcauchy(z0, 9, b))
+  z0[u0 <= p_tilde(z0)]
+}
+
+importance <- function(L, b) {
+  z <- sample_cauchy(L, 9, b)
+  r <- p_tilde(z) / dcauchy(z, 9, b)
+  w <- r / sum(r)
+  tibble(Z_p = mean(r), mean_z = sum(w * z), ess = 1 / sum(w^2))
+}
+
+set.seed(1)
+results <- tibble(b = 2^seq(-1, 5, by = 0.25)) |>
+  mutate(rejection = map_dbl(b, \(b) length(sample_reject(10000, b)) / 10000),
+         importance = map_dbl(b, \(b) importance(10000, b)$ess / 10000)) |>
+  pivot_longer(-b, names_to = "method", values_to = "share")
+
+results
+```
+
+###
+
+At the narrowest scale, $b = 0.5$, rejection keeps 13.6% of proposals and importance sampling's effective sample size is 33.0%. A narrow Cauchy puts too little probability on the gamma's tails, so $k$ must grow to lift the envelope over the target there, and the weights of the few proposals that land in the tails become large.
+
+### Exercise 11
+
+Below the code that makes `results`, replace the line that prints it with a plot of `share` against `b`, with one colored line for each method. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: basic-sampling-algorithms-11
+#| echo: false
+learnr2::question(
+  "Below the code that makes results, replace the line that prints it with a plot of share against b, with one colored line for each method. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: basic-sampling-algorithms-11-answer
+#| echo: true
+#| fig-alt: "Line chart of the share of proposals that count, on the y-axis, against the Cauchy scale b from 0.5 to 32, on the x-axis, with one colored line for rejection sampling and one for importance sampling. Both rise to a peak at small b and then fall slowly, and the importance sampling line lies above the rejection line throughout."
+sample_cauchy <- function(n, c, b) {
+  c + b * tan(pi * (runif(n) - 0.5))
+}
+
+p_tilde <- function(z) {
+  if_else(z > 0, z^9 * exp(-z), 0)
+}
+
+find_k <- function(b) {
+  z <- seq(0.01, 100, by = 0.01)
+  max(p_tilde(z) / dcauchy(z, 9, b))
+}
+
+sample_reject <- function(L, b) {
+  z0 <- sample_cauchy(L, 9, b)
+  u0 <- runif(L, 0, find_k(b) * dcauchy(z0, 9, b))
+  z0[u0 <= p_tilde(z0)]
+}
+
+importance <- function(L, b) {
+  z <- sample_cauchy(L, 9, b)
+  r <- p_tilde(z) / dcauchy(z, 9, b)
+  w <- r / sum(r)
+  tibble(Z_p = mean(r), mean_z = sum(w * z), ess = 1 / sum(w^2))
+}
+
+set.seed(1)
+results <- tibble(b = 2^seq(-1, 5, by = 0.25)) |>
+  mutate(rejection = map_dbl(b, \(b) length(sample_reject(10000, b)) / 10000),
+         importance = map_dbl(b, \(b) importance(10000, b)$ess / 10000)) |>
+  pivot_longer(-b, names_to = "method", values_to = "share")
+
+results |>
+  ggplot(aes(x = b, y = share, color = method)) +
+  geom_line()
+```
+
+###
+
+Rejection does best at $b = 3.36$, accepting 59.2%, and importance sampling at $b = 2$, where its effective sample size is 77.0%, so the two methods do not even prefer the same proposal. Wider proposals hurt both more slowly: at $b = 32$, rejection keeps 7.3% and importance sampling 11.0%.
+
+### Exercise 12
+
+Improve the plot. Put `b` on a logarithmic scale, show the shares as percentages, and add a dashed vertical line at the book's choice, $b = \sqrt{19}$. Put the legend below the plot and give it a minimal theme. Add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: basic-sampling-algorithms-12
+#| echo: false
+learnr2::question(
+  "Improve the plot. Put b on a logarithmic scale, show the shares as percentages, and add a dashed vertical line at the book's choice, b = sqrt(19). Put the legend below the plot and give it a minimal theme. Add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: basic-sampling-algorithms-12-answer
+#| echo: true
+#| fig-alt: "Line chart of the share of 10,000 proposals that count, as a percentage, against the Cauchy proposal scale b on a log scale from 0.5 to 32, for rejection sampling and importance sampling, with a dashed line at the book's b = sqrt(19). At every width, importance sampling's effective sample size beats the share that rejection sampling accepts, and both peak at moderate widths."
+sample_cauchy <- function(n, c, b) {
+  c + b * tan(pi * (runif(n) - 0.5))
+}
+
+p_tilde <- function(z) {
+  if_else(z > 0, z^9 * exp(-z), 0)
+}
+
+find_k <- function(b) {
+  z <- seq(0.01, 100, by = 0.01)
+  max(p_tilde(z) / dcauchy(z, 9, b))
+}
+
+sample_reject <- function(L, b) {
+  z0 <- sample_cauchy(L, 9, b)
+  u0 <- runif(L, 0, find_k(b) * dcauchy(z0, 9, b))
+  z0[u0 <= p_tilde(z0)]
+}
+
+importance <- function(L, b) {
+  z <- sample_cauchy(L, 9, b)
+  r <- p_tilde(z) / dcauchy(z, 9, b)
+  w <- r / sum(r)
+  tibble(Z_p = mean(r), mean_z = sum(w * z), ess = 1 / sum(w^2))
+}
+
+set.seed(1)
+results <- tibble(b = 2^seq(-1, 5, by = 0.25)) |>
+  mutate(rejection = map_dbl(b, \(b) length(sample_reject(10000, b)) / 10000),
+         importance = map_dbl(b, \(b) importance(10000, b)$ess / 10000)) |>
+  pivot_longer(-b, names_to = "method", values_to = "share")
+
+results |>
+  mutate(method = if_else(method == "rejection",
+                          "Rejection: share accepted",
+                          "Importance: effective sample size")) |>
+  ggplot(aes(x = b, y = share, color = method)) +
+  geom_vline(xintercept = sqrt(19), linetype = "dashed") +
+  geom_line() +
+  geom_point() +
+  scale_x_log10() +
+  scale_y_continuous(labels = scales::label_percent()) +
+  theme_minimal() +
+  theme(legend.position = "bottom") +
+  labs(
+    title = "Useful Draws from a Gamma Target by Width of the Cauchy Proposal",
+    subtitle = "At every proposal width, importance sampling's effective sample size beats\nthe share that rejection sampling accepts",
+    x = "Cauchy proposal scale b (log scale)",
+    y = "Share of 10,000 proposals",
+    color = NULL,
+    caption = "Source: simulated draws from a Cauchy proposal for a Gamma(10, 1) target, seed 1"
+  )
+```
+
+###
+
+With $p$ normalized, importance sampling's effective share tends to $1/\mathbb{E}_p[p(z)/q(z)]$, while rejection accepts $1/k$, and an average can never exceed the largest value it averages:
+$$\frac{1}{\mathbb{E}_p[p(z)/q(z)]} \geq \frac{1}{\max_z p(z)/q(z)} = \frac{1}{k}.$$
+The price is that importance sampling yields weighted draws, good for expectations, while rejection yields plain draws from $p(z)$.
+
+### Exercise 13
+
+Commit `analysis.qmd` with the message below, and push.
+
+```default
+Sample a gamma distribution by rejection and importance sampling
+```
+
+In the bash Terminal, run `git log --oneline -3`. CP/CR.
+
+```{r}
+#| label: basic-sampling-algorithms-13
+#| echo: false
+learnr2::question(
+  "Commit analysis.qmd with the message below, and push. Sample a gamma distribution by rejection and importance sampling In the bash Terminal, run git log --oneline -3. CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+4d2b7e1 (HEAD -> main, origin/main) Sample a gamma distribution by rejection and importance sampling
+a81c3f0 Create analysis.qmd
+5c8e6a0 Initial commit
+```
+
+###
+
+Sampling also helps maximum likelihood: when the E step of the EM algorithm has no closed form, an average over draws of the hidden variables can stand in for the expectation it needs, which gives the *Monte Carlo EM algorithm* (the book's Section 11.1.6). Drawing a single sample per E step, which assigns each point firmly to one mixture component, is called *stochastic EM*.
+
+## Markov chain Monte Carlo
+
+Rejection and importance sampling fail in many dimensions, because a fixed proposal rarely lands where the target has its mass. Markov chain Monte Carlo instead takes a walk, each draw starting from the last. You will sample a correlated Gaussian in two variables, the book's test case for these methods, with a Metropolis sampler and a Gibbs sampler, and measure how many independent draws each walk is worth.
+
+### Exercise 1
+
+The target is a Gaussian in two variables, $z_1$ and $z_2$, each with mean 0 and variance 1, and with correlation $\rho$. If $\boldsymbol{\Sigma} = \mathbf{L}\mathbf{L}^{\mathrm{T}}$ is the Cholesky decomposition of its covariance matrix, and $\mathbf{z}$ is a pair of independent standard normal draws, then $\mathbf{L}\mathbf{z}$ is a draw from the target (the book's Section 11.1.1).
+
+Start a new chunk. Add a function, `sample_exact()`, that takes `n` and `rho` and returns a tibble of `n` independent draws from the target made this way, with columns `z1` and `z2`. Set the seed to 1, make 10,000 draws with $\rho = 0.9$, and print their covariance matrix. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: markov-chain-monte-carlo-1
+#| echo: false
+learnr2::question(
+  "The target is a Gaussian in two variables, z_1 and z_2, each with mean 0 and variance 1, and with correlation rho. If Sigma = L L^T is the Cholesky decomposition of its covariance matrix, and z is a pair of independent standard normal draws, then L z is a draw from the target (the book's Section 11.1.1). Start a new chunk. Add a function, sample_exact(), that takes n and rho and returns a tibble of n independent draws from the target made this way, with columns z1 and z2. Set the seed to 1, make 10,000 draws with rho = 0.9, and print their covariance matrix. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: markov-chain-monte-carlo-1-answer
+#| echo: true
+sample_exact <- function(n, rho) {
+  L <- t(chol(matrix(c(1, rho, rho, 1), nrow = 2)))
+  z <- L %*% matrix(rnorm(2 * n), nrow = 2)
+  tibble(z1 = z[1, ], z2 = z[2, ])
+}
+
+set.seed(1)
+sample_exact(10000, 0.9) |>
+  cov()
+```
+
+###
+
+The sample variances, 1.019 and 1.015, and covariance, 0.918, are near the target's 1, 1, and 0.9, as 10,000 independent draws should be. Because $\mathbf{L}\mathbf{z}$ has covariance $\mathbf{L}\mathbf{L}^{\mathrm{T}} = \boldsymbol{\Sigma}$, adding a mean vector $\boldsymbol{\mu}$ to it gives draws from any Gaussian at all.
+
+### Exercise 2
+
+The Metropolis algorithm proposes a move from the current state $\mathbf{z}^{(\tau)}$ to a candidate $\mathbf{z}^\star$, here by adding Gaussian noise with standard deviation `step` to each coordinate, and accepts the move with probability $\min\left(1, \widetilde{p}(\mathbf{z}^\star)/\widetilde{p}(\mathbf{z}^{(\tau)})\right)$ (the book's (11.33)). If it rejects the move, the chain stays where it is, and the current state is recorded again.
+
+Keep `sample_exact()`. Add a function, `log_p()`, that returns the log of the target's unnormalized density at a point `z` for correlation `rho`. Add a function, `metropolis()`, that takes a number of steps `n`, a `step` size, and `rho`, starts at (0, 0), and returns a tibble with columns `tau`, `z1`, `z2`, and `accepted`, one row per step. Replace the code below the functions with code that sets the seed to 1, runs `metropolis()` for 10,000 steps with a step size of 0.5 and $\rho = 0.9$, and saves the result as `chain`. Print `chain`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: markov-chain-monte-carlo-2
+#| echo: false
+learnr2::question(
+  "The Metropolis algorithm proposes a move from the current state z(tau) to a candidate z*, here by adding Gaussian noise with standard deviation step to each coordinate, and accepts the move with probability min(1, p~(z*) / p~(z(tau))) (the book's (11.33)). If it rejects the move, the chain stays where it is, and the current state is recorded again. Keep sample_exact(). Add a function, log_p(), that returns the log of the target's unnormalized density at a point z for correlation rho. Add a function, metropolis(), that takes a number of steps n, a step size, and rho, starts at (0, 0), and returns a tibble with columns tau, z1, z2, and accepted, one row per step. Replace the code below the functions with code that sets the seed to 1, runs metropolis() for 10,000 steps with a step size of 0.5 and rho = 0.9, and saves the result as chain. Print chain. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: markov-chain-monte-carlo-2-answer
+#| echo: true
+sample_exact <- function(n, rho) {
+  L <- t(chol(matrix(c(1, rho, rho, 1), nrow = 2)))
+  z <- L %*% matrix(rnorm(2 * n), nrow = 2)
+  tibble(z1 = z[1, ], z2 = z[2, ])
+}
+
+log_p <- function(z, rho) {
+  -(z[1]^2 - 2 * rho * z[1] * z[2] + z[2]^2) / (2 * (1 - rho^2))
+}
+
+metropolis <- function(n, step, rho) {
+  z <- c(0, 0)
+  out <- matrix(0, nrow = n, ncol = 3)
+  for (tau in 1:n) {
+    candidate <- z + rnorm(2, sd = step)
+    accept <- runif(1) < exp(log_p(candidate, rho) - log_p(z, rho))
+    if (accept) z <- candidate
+    out[tau, ] <- c(z, accept)
+  }
+  tibble(tau = 1:n, z1 = out[, 1], z2 = out[, 2], accepted = out[, 3] == 1)
+}
+
+set.seed(1)
+chain <- metropolis(10000, 0.5, 0.9)
+
+chain
+```
+
+###
+
+Rows 3 and 4 repeat row 2, because both of those proposals were rejected and the chain stayed at (0.323, 0.299). Unlike rejection sampling, Metropolis never discards a step: a rejection counts the current state once more, and those copies are what make the chain visit each region in proportion to its probability.
+
+### Exercise 3
+
+Below the code that makes `chain`, replace the line that prints it with a table of the share of moves accepted, the means and standard deviations of `z1` and `z2`, and the correlation between them. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: markov-chain-monte-carlo-3
+#| echo: false
+learnr2::question(
+  "Below the code that makes chain, replace the line that prints it with a table of the share of moves accepted, the means and standard deviations of z1 and z2, and the correlation between them. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: markov-chain-monte-carlo-3-answer
+#| echo: true
+sample_exact <- function(n, rho) {
+  L <- t(chol(matrix(c(1, rho, rho, 1), nrow = 2)))
+  z <- L %*% matrix(rnorm(2 * n), nrow = 2)
+  tibble(z1 = z[1, ], z2 = z[2, ])
+}
+
+log_p <- function(z, rho) {
+  -(z[1]^2 - 2 * rho * z[1] * z[2] + z[2]^2) / (2 * (1 - rho^2))
+}
+
+metropolis <- function(n, step, rho) {
+  z <- c(0, 0)
+  out <- matrix(0, nrow = n, ncol = 3)
+  for (tau in 1:n) {
+    candidate <- z + rnorm(2, sd = step)
+    accept <- runif(1) < exp(log_p(candidate, rho) - log_p(z, rho))
+    if (accept) z <- candidate
+    out[tau, ] <- c(z, accept)
+  }
+  tibble(tau = 1:n, z1 = out[, 1], z2 = out[, 2], accepted = out[, 3] == 1)
+}
+
+set.seed(1)
+chain <- metropolis(10000, 0.5, 0.9)
+
+chain |>
+  summarize(accepted = mean(accepted),
+            mean_z1 = mean(z1), mean_z2 = mean(z2),
+            sd_z1 = sd(z1), sd_z2 = sd(z2),
+            correlation = cor(z1, z2))
+```
+
+###
+
+The chain accepted 55.1% of its moves, and its estimates are near the truth but not as near as 10,000 independent draws would be: a mean of 0.095 for $z_1$, where independent draws would rarely miss 0 by more than 0.02. The algorithm works because it satisfies *detailed balance*, $p(\mathbf{z})T(\mathbf{z}, \mathbf{z}') = p(\mathbf{z}')T(\mathbf{z}', \mathbf{z})$ (the book's (11.40)), which makes $p$ a distribution that each step leaves unchanged.
+
+### Exercise 4
+
+Below the code that makes `chain`, replace the table with code that sets the seed to 1 and runs the same random-walk Metropolis algorithm with the **mcmc** package, on `log_p()` with $\rho = 0.9$, from (0, 0), for 10,000 steps, with a step size (its `scale`) of 0.5. Show its acceptance rate and the means of its two coordinates. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: markov-chain-monte-carlo-4
+#| echo: false
+learnr2::question(
+  "Below the code that makes chain, replace the table with code that sets the seed to 1 and runs the same random-walk Metropolis algorithm with the mcmc package, on log_p() with rho = 0.9, from (0, 0), for 10,000 steps, with a step size (its scale) of 0.5. Show its acceptance rate and the means of its two coordinates. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: markov-chain-monte-carlo-4-answer
+#| echo: true
+sample_exact <- function(n, rho) {
+  L <- t(chol(matrix(c(1, rho, rho, 1), nrow = 2)))
+  z <- L %*% matrix(rnorm(2 * n), nrow = 2)
+  tibble(z1 = z[1, ], z2 = z[2, ])
+}
+
+log_p <- function(z, rho) {
+  -(z[1]^2 - 2 * rho * z[1] * z[2] + z[2]^2) / (2 * (1 - rho^2))
+}
+
+metropolis <- function(n, step, rho) {
+  z <- c(0, 0)
+  out <- matrix(0, nrow = n, ncol = 3)
+  for (tau in 1:n) {
+    candidate <- z + rnorm(2, sd = step)
+    accept <- runif(1) < exp(log_p(candidate, rho) - log_p(z, rho))
+    if (accept) z <- candidate
+    out[tau, ] <- c(z, accept)
+  }
+  tibble(tau = 1:n, z1 = out[, 1], z2 = out[, 2], accepted = out[, 3] == 1)
+}
+
+set.seed(1)
+chain <- metropolis(10000, 0.5, 0.9)
+
+set.seed(1)
+fit <- metrop(\(z) log_p(z, 0.9), initial = c(0, 0), nbatch = 10000,
+              scale = 0.5)
+
+tibble(accepted = fit$accept,
+       mean_z1 = mean(fit$batch[, 1]), mean_z2 = mean(fit$batch[, 2]))
+```
+
+###
+
+`metrop()` accepted 54.6% of its moves, against our 55.1%, and its means are close to 0 too, but its chain differs from ours in detail, since the two functions use their random numbers differently. The book's *Metropolis-Hastings* algorithm (11.44) allows proposals that are not symmetric, by multiplying the acceptance ratio by $q(\mathbf{z}^{(\tau)} \mid \mathbf{z}^\star)/q(\mathbf{z}^\star \mid \mathbf{z}^{(\tau)})$.
+
+### Exercise 5
+
+Below the code that makes `chain`, replace the rest of the chunk with a plot of `z1` against `tau` for the first 1,000 steps of `chain`. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: markov-chain-monte-carlo-5
+#| echo: false
+learnr2::question(
+  "Below the code that makes chain, replace the rest of the chunk with a plot of z1 against tau for the first 1,000 steps of chain. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: markov-chain-monte-carlo-5-answer
+#| echo: true
+#| fig-alt: "Line chart of z1, on the y-axis, against the step tau from 1 to 1,000, on the x-axis, for the Metropolis chain. The chain wanders slowly between about -3 and 3, taking a few hundred steps to cross from one side to the other."
+sample_exact <- function(n, rho) {
+  L <- t(chol(matrix(c(1, rho, rho, 1), nrow = 2)))
+  z <- L %*% matrix(rnorm(2 * n), nrow = 2)
+  tibble(z1 = z[1, ], z2 = z[2, ])
+}
+
+log_p <- function(z, rho) {
+  -(z[1]^2 - 2 * rho * z[1] * z[2] + z[2]^2) / (2 * (1 - rho^2))
+}
+
+metropolis <- function(n, step, rho) {
+  z <- c(0, 0)
+  out <- matrix(0, nrow = n, ncol = 3)
+  for (tau in 1:n) {
+    candidate <- z + rnorm(2, sd = step)
+    accept <- runif(1) < exp(log_p(candidate, rho) - log_p(z, rho))
+    if (accept) z <- candidate
+    out[tau, ] <- c(z, accept)
+  }
+  tibble(tau = 1:n, z1 = out[, 1], z2 = out[, 2], accepted = out[, 3] == 1)
+}
+
+set.seed(1)
+chain <- metropolis(10000, 0.5, 0.9)
+
+chain |>
+  filter(tau <= 1000) |>
+  ggplot(aes(x = tau, y = z1)) +
+  geom_line()
+```
+
+###
+
+The chain drifts between highs near 3 and lows near -3, taking a few hundred steps to cross from one side to the other. A random walk travels only about the square root of its number of steps: the book's walk on the integers, which steps up or down with probability 0.25 each, has $\mathbb{E}[(z^{(\tau)})^2] = \tau/2$ (the book's (11.34) to (11.36)).
+
+### Exercise 6
+
+The autocorrelation of a chain at lag $s$ is the correlation between each draw and the draw $s$ steps later. The effective sample size of a chain is the number of independent draws that would estimate its mean as precisely, $n / (1 + 2\sum_{s \geq 1} r_s)$ for autocorrelations $r_s$.
+
+Below the code that makes `chain`, replace the plot with a table of the autocorrelations of `z1` at lags 1, 10, and 50 and its effective sample size, as the **coda** package computes it. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: markov-chain-monte-carlo-6
+#| echo: false
+learnr2::question(
+  "The autocorrelation of a chain at lag s is the correlation between each draw and the draw s steps later. The effective sample size of a chain is the number of independent draws that would estimate its mean as precisely, n / (1 + 2 sum_s r_s) for autocorrelations r_s. Below the code that makes chain, replace the plot with a table of the autocorrelations of z1 at lags 1, 10, and 50 and its effective sample size, as the coda package computes it. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: markov-chain-monte-carlo-6-answer
+#| echo: true
+sample_exact <- function(n, rho) {
+  L <- t(chol(matrix(c(1, rho, rho, 1), nrow = 2)))
+  z <- L %*% matrix(rnorm(2 * n), nrow = 2)
+  tibble(z1 = z[1, ], z2 = z[2, ])
+}
+
+log_p <- function(z, rho) {
+  -(z[1]^2 - 2 * rho * z[1] * z[2] + z[2]^2) / (2 * (1 - rho^2))
+}
+
+metropolis <- function(n, step, rho) {
+  z <- c(0, 0)
+  out <- matrix(0, nrow = n, ncol = 3)
+  for (tau in 1:n) {
+    candidate <- z + rnorm(2, sd = step)
+    accept <- runif(1) < exp(log_p(candidate, rho) - log_p(z, rho))
+    if (accept) z <- candidate
+    out[tau, ] <- c(z, accept)
+  }
+  tibble(tau = 1:n, z1 = out[, 1], z2 = out[, 2], accepted = out[, 3] == 1)
+}
+
+set.seed(1)
+chain <- metropolis(10000, 0.5, 0.9)
+
+autocorrelation <- acf(chain$z1, lag.max = 50, plot = FALSE)$acf
+
+tibble(lag_1 = autocorrelation[2], lag_10 = autocorrelation[11],
+       lag_50 = autocorrelation[51], ess = effectiveSize(chain$z1))
+```
+
+###
+
+Successive draws have correlation 0.957, and even draws 10 steps apart have 0.705, so the 10,000 steps are worth only 162 independent draws, one for every 62 steps. Keeping only every $M$th draw, called *thinning*, makes the kept draws nearly independent but cannot raise the effective sample size.
+
+### Exercise 7
+
+Keep the three functions. Replace the code below them with a table that shows, for step sizes of 0.1, 0.2, 0.5, 1, 2, and 4, the share of moves accepted and the effective sample size of `z1` in a chain of 10,000 steps with $\rho = 0.9$. Set the seed to 1 once, before the first chain. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: markov-chain-monte-carlo-7
+#| echo: false
+learnr2::question(
+  "Keep the three functions. Replace the code below them with a table that shows, for step sizes of 0.1, 0.2, 0.5, 1, 2, and 4, the share of moves accepted and the effective sample size of z1 in a chain of 10,000 steps with rho = 0.9. Set the seed to 1 once, before the first chain. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: markov-chain-monte-carlo-7-answer
+#| echo: true
+sample_exact <- function(n, rho) {
+  L <- t(chol(matrix(c(1, rho, rho, 1), nrow = 2)))
+  z <- L %*% matrix(rnorm(2 * n), nrow = 2)
+  tibble(z1 = z[1, ], z2 = z[2, ])
+}
+
+log_p <- function(z, rho) {
+  -(z[1]^2 - 2 * rho * z[1] * z[2] + z[2]^2) / (2 * (1 - rho^2))
+}
+
+metropolis <- function(n, step, rho) {
+  z <- c(0, 0)
+  out <- matrix(0, nrow = n, ncol = 3)
+  for (tau in 1:n) {
+    candidate <- z + rnorm(2, sd = step)
+    accept <- runif(1) < exp(log_p(candidate, rho) - log_p(z, rho))
+    if (accept) z <- candidate
+    out[tau, ] <- c(z, accept)
+  }
+  tibble(tau = 1:n, z1 = out[, 1], z2 = out[, 2], accepted = out[, 3] == 1)
+}
+
+set.seed(1)
+tibble(step = c(0.1, 0.2, 0.5, 1, 2, 4)) |>
+  mutate(chain = map(step, \(step) metropolis(10000, step, 0.9)),
+         accepted = map_dbl(chain, \(chain) mean(chain$accepted)),
+         ess = map_dbl(chain, \(chain) effectiveSize(chain$z1))) |>
+  select(-chain)
+```
+
+###
+
+The share accepted falls with every increase in step size, but the effective sample size peaks at a step of 2, at 428, where only 13.1% of moves are accepted. The book's rule of thumb is a step near the target's smallest standard deviation, here $\sqrt{0.1} = 0.32$, but in two dimensions the bigger moves that are accepted make up for the extra rejections, and the best step here is about six times that.
+
+### Exercise 8
+
+Gibbs sampling replaces one variable at a time with a draw from its distribution given all the others (the book's Section 11.3). For this target, $z_1$ given $z_2$ is Gaussian with mean $\rho z_2$ and variance $1 - \rho^2$, and $z_2$ given $z_1$ is Gaussian with mean $\rho z_1$ and the same variance.
+
+Keep the three functions. Add a function, `gibbs()`, that takes a number of sweeps `n` and `rho`, starts at (0, 0), and in each sweep draws a new `z1` given `z2` and then a new `z2` given that `z1`. It returns a tibble with columns `tau`, `z1`, and `z2`, one row per sweep. Replace the table with code that sets the seed to 1, runs `gibbs()` for 10,000 sweeps with $\rho = 0.9$, and shows the means and standard deviations of `z1` and `z2`, the correlation between them, and the effective sample size of `z1`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: markov-chain-monte-carlo-8
+#| echo: false
+learnr2::question(
+  "Gibbs sampling replaces one variable at a time with a draw from its distribution given all the others (the book's Section 11.3). For this target, z_1 given z_2 is Gaussian with mean rho z_2 and variance 1 - rho^2, and z_2 given z_1 is Gaussian with mean rho z_1 and the same variance. Keep the three functions. Add a function, gibbs(), that takes a number of sweeps n and rho, starts at (0, 0), and in each sweep draws a new z1 given z2 and then a new z2 given that z1. It returns a tibble with columns tau, z1, and z2, one row per sweep. Replace the table with code that sets the seed to 1, runs gibbs() for 10,000 sweeps with rho = 0.9, and shows the means and standard deviations of z1 and z2, the correlation between them, and the effective sample size of z1. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: markov-chain-monte-carlo-8-answer
+#| echo: true
+sample_exact <- function(n, rho) {
+  L <- t(chol(matrix(c(1, rho, rho, 1), nrow = 2)))
+  z <- L %*% matrix(rnorm(2 * n), nrow = 2)
+  tibble(z1 = z[1, ], z2 = z[2, ])
+}
+
+log_p <- function(z, rho) {
+  -(z[1]^2 - 2 * rho * z[1] * z[2] + z[2]^2) / (2 * (1 - rho^2))
+}
+
+metropolis <- function(n, step, rho) {
+  z <- c(0, 0)
+  out <- matrix(0, nrow = n, ncol = 3)
+  for (tau in 1:n) {
+    candidate <- z + rnorm(2, sd = step)
+    accept <- runif(1) < exp(log_p(candidate, rho) - log_p(z, rho))
+    if (accept) z <- candidate
+    out[tau, ] <- c(z, accept)
+  }
+  tibble(tau = 1:n, z1 = out[, 1], z2 = out[, 2], accepted = out[, 3] == 1)
+}
+
+gibbs <- function(n, rho) {
+  z <- c(0, 0)
+  out <- matrix(0, nrow = n, ncol = 2)
+  for (tau in 1:n) {
+    z[1] <- rnorm(1, rho * z[2], sqrt(1 - rho^2))
+    z[2] <- rnorm(1, rho * z[1], sqrt(1 - rho^2))
+    out[tau, ] <- z
+  }
+  tibble(tau = 1:n, z1 = out[, 1], z2 = out[, 2])
+}
+
+set.seed(1)
+gibbs(10000, 0.9) |>
+  summarize(mean_z1 = mean(z1), mean_z2 = mean(z2),
+            sd_z1 = sd(z1), sd_z2 = sd(z2),
+            correlation = cor(z1, z2), ess = effectiveSize(z1))
+```
+
+###
+
+Gibbs's 10,000 sweeps are worth 1,145 independent draws of $z_1$, seven times the 162 of the Metropolis chain with a step of 0.5, and well above its best, 428. Gibbs sampling is a case of Metropolis-Hastings whose proposals are always accepted: proposing from the exact conditional distribution makes the acceptance probability (11.49) equal to 1.
+
+### Exercise 9
+
+Keep the four functions. Replace the table with a plot that shows how Gibbs sampling moves when $\rho = 0.99$. Set the seed to 1, draw 1,000 points with `sample_exact()` and show them faintly as a background, then run `gibbs()` for 50 sweeps and draw its path over them, with one segment for each single-variable update, so that the path moves only across or up and down. Give both axes the same scale. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: markov-chain-monte-carlo-9
+#| echo: false
+learnr2::question(
+  "Keep the four functions. Replace the table with a plot that shows how Gibbs sampling moves when rho = 0.99. Set the seed to 1, draw 1,000 points with sample_exact() and show them faintly as a background, then run gibbs() for 50 sweeps and draw its path over them, with one segment for each single-variable update, so that the path moves only across or up and down. Give both axes the same scale. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: markov-chain-monte-carlo-9-answer
+#| echo: true
+#| fig-alt: "Scatterplot of 1,000 exact draws from a Gaussian with correlation 0.99, forming a thin diagonal band from about -3 to 4 on each axis, with the path of 50 Gibbs sweeps drawn over it in red. The path moves in short horizontal and vertical steps and covers only a small stretch of the band, with z1 between about -1.2 and 0.1."
+sample_exact <- function(n, rho) {
+  L <- t(chol(matrix(c(1, rho, rho, 1), nrow = 2)))
+  z <- L %*% matrix(rnorm(2 * n), nrow = 2)
+  tibble(z1 = z[1, ], z2 = z[2, ])
+}
+
+log_p <- function(z, rho) {
+  -(z[1]^2 - 2 * rho * z[1] * z[2] + z[2]^2) / (2 * (1 - rho^2))
+}
+
+metropolis <- function(n, step, rho) {
+  z <- c(0, 0)
+  out <- matrix(0, nrow = n, ncol = 3)
+  for (tau in 1:n) {
+    candidate <- z + rnorm(2, sd = step)
+    accept <- runif(1) < exp(log_p(candidate, rho) - log_p(z, rho))
+    if (accept) z <- candidate
+    out[tau, ] <- c(z, accept)
+  }
+  tibble(tau = 1:n, z1 = out[, 1], z2 = out[, 2], accepted = out[, 3] == 1)
+}
+
+gibbs <- function(n, rho) {
+  z <- c(0, 0)
+  out <- matrix(0, nrow = n, ncol = 2)
+  for (tau in 1:n) {
+    z[1] <- rnorm(1, rho * z[2], sqrt(1 - rho^2))
+    z[2] <- rnorm(1, rho * z[1], sqrt(1 - rho^2))
+    out[tau, ] <- z
+  }
+  tibble(tau = 1:n, z1 = out[, 1], z2 = out[, 2])
+}
+
+set.seed(1)
+background <- sample_exact(1000, 0.99)
+sweeps <- gibbs(50, 0.99)
+
+tibble(z1 = c(0, rep(sweeps$z1, each = 2)),
+       z2 = head(rep(c(0, sweeps$z2), each = 2), -1)) |>
+  ggplot(aes(x = z1, y = z2)) +
+  geom_point(data = background, alpha = 0.15) +
+  geom_path(color = "red") +
+  coord_equal()
+```
+
+###
+
+In 50 sweeps the path covers only $z_1$ from -1.25 to 0.07, a small part of a band that runs from about -3 to 4. Each step is about the width of a conditional distribution, $l = \sqrt{1 - 0.99^2} = 0.14$, while each variable's own standard deviation is $L = 1$, so by the book's estimate an independent draw takes about $(L/l)^2 = 50$ sweeps.
+
+### Exercise 10
+
+In each sweep, `z1` is $\rho^2$ times its previous value plus fresh noise, so the effective sample size of `z1` over $n$ sweeps should be about $n(1 - \rho^2)/(1 + \rho^2)$.
+
+Keep the four functions. Replace the plot with a table that shows, for $\rho$ = 0, 0.5, 0.9, and 0.99, the effective sample size of `z1` over 10,000 Gibbs sweeps next to this formula's value. Set the seed to 1 once, before the first run. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: markov-chain-monte-carlo-10
+#| echo: false
+learnr2::question(
+  "In each sweep, z1 is rho^2 times its previous value plus fresh noise, so the effective sample size of z1 over n sweeps should be about n (1 - rho^2) / (1 + rho^2). Keep the four functions. Replace the plot with a table that shows, for rho = 0, 0.5, 0.9, and 0.99, the effective sample size of z1 over 10,000 Gibbs sweeps next to this formula's value. Set the seed to 1 once, before the first run. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: markov-chain-monte-carlo-10-answer
+#| echo: true
+sample_exact <- function(n, rho) {
+  L <- t(chol(matrix(c(1, rho, rho, 1), nrow = 2)))
+  z <- L %*% matrix(rnorm(2 * n), nrow = 2)
+  tibble(z1 = z[1, ], z2 = z[2, ])
+}
+
+log_p <- function(z, rho) {
+  -(z[1]^2 - 2 * rho * z[1] * z[2] + z[2]^2) / (2 * (1 - rho^2))
+}
+
+metropolis <- function(n, step, rho) {
+  z <- c(0, 0)
+  out <- matrix(0, nrow = n, ncol = 3)
+  for (tau in 1:n) {
+    candidate <- z + rnorm(2, sd = step)
+    accept <- runif(1) < exp(log_p(candidate, rho) - log_p(z, rho))
+    if (accept) z <- candidate
+    out[tau, ] <- c(z, accept)
+  }
+  tibble(tau = 1:n, z1 = out[, 1], z2 = out[, 2], accepted = out[, 3] == 1)
+}
+
+gibbs <- function(n, rho) {
+  z <- c(0, 0)
+  out <- matrix(0, nrow = n, ncol = 2)
+  for (tau in 1:n) {
+    z[1] <- rnorm(1, rho * z[2], sqrt(1 - rho^2))
+    z[2] <- rnorm(1, rho * z[1], sqrt(1 - rho^2))
+    out[tau, ] <- z
+  }
+  tibble(tau = 1:n, z1 = out[, 1], z2 = out[, 2])
+}
+
+set.seed(1)
+tibble(rho = c(0, 0.5, 0.9, 0.99)) |>
+  mutate(ess = map_dbl(rho, \(rho) effectiveSize(gibbs(10000, rho)$z1)),
+         formula = 10000 * (1 - rho^2) / (1 + rho^2))
+```
+
+###
+
+The formula tracks the simulation, 1,068 against 1,050 at $\rho = 0.9$ and 110 against 100 at $\rho = 0.99$, where 10,000 sweeps are worth about a hundred independent draws. *Over-relaxation* (the book's (11.50)) fights this random walk by drawing each new value on the far side of its conditional mean.
+
+### Exercise 11
+
+The book suggests a Metropolis step about the size of the target's smallest standard deviation, here $\sqrt{1 - \rho}$, the spread across the narrow axis of the ellipse.
+
+Keep the four functions. Replace the table with code that sets the seed to 1 and makes `results`: the effective sample size of `z1` over 10,000 steps, for $\rho$ = 0, 0.25, 0.5, 0.75, 0.9, 0.95, and 0.99, from `gibbs()` and from `metropolis()` with a step size of $\sqrt{1 - \rho}$. Give `results` one row for each $\rho$ and sampler. Print `results`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: markov-chain-monte-carlo-11
+#| echo: false
+learnr2::question(
+  "The book suggests a Metropolis step about the size of the target's smallest standard deviation, here sqrt(1 - rho), the spread across the narrow axis of the ellipse. Keep the four functions. Replace the table with code that sets the seed to 1 and makes results: the effective sample size of z1 over 10,000 steps, for rho = 0, 0.25, 0.5, 0.75, 0.9, 0.95, and 0.99, from gibbs() and from metropolis() with a step size of sqrt(1 - rho). Give results one row for each rho and sampler. Print results. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: markov-chain-monte-carlo-11-answer
+#| echo: true
+sample_exact <- function(n, rho) {
+  L <- t(chol(matrix(c(1, rho, rho, 1), nrow = 2)))
+  z <- L %*% matrix(rnorm(2 * n), nrow = 2)
+  tibble(z1 = z[1, ], z2 = z[2, ])
+}
+
+log_p <- function(z, rho) {
+  -(z[1]^2 - 2 * rho * z[1] * z[2] + z[2]^2) / (2 * (1 - rho^2))
+}
+
+metropolis <- function(n, step, rho) {
+  z <- c(0, 0)
+  out <- matrix(0, nrow = n, ncol = 3)
+  for (tau in 1:n) {
+    candidate <- z + rnorm(2, sd = step)
+    accept <- runif(1) < exp(log_p(candidate, rho) - log_p(z, rho))
+    if (accept) z <- candidate
+    out[tau, ] <- c(z, accept)
+  }
+  tibble(tau = 1:n, z1 = out[, 1], z2 = out[, 2], accepted = out[, 3] == 1)
+}
+
+gibbs <- function(n, rho) {
+  z <- c(0, 0)
+  out <- matrix(0, nrow = n, ncol = 2)
+  for (tau in 1:n) {
+    z[1] <- rnorm(1, rho * z[2], sqrt(1 - rho^2))
+    z[2] <- rnorm(1, rho * z[1], sqrt(1 - rho^2))
+    out[tau, ] <- z
+  }
+  tibble(tau = 1:n, z1 = out[, 1], z2 = out[, 2])
+}
+
+set.seed(1)
+results <- tibble(rho = c(0, 0.25, 0.5, 0.75, 0.9, 0.95, 0.99)) |>
+  mutate(Gibbs = map_dbl(rho, \(rho) effectiveSize(gibbs(10000, rho)$z1)),
+         Metropolis = map_dbl(rho, \(rho)
+           effectiveSize(metropolis(10000, sqrt(1 - rho), rho)$z1))) |>
+  pivot_longer(-rho, names_to = "sampler", values_to = "ess")
+
+results
+```
+
+###
+
+`results` has 14 rows, one for each $\rho$ and sampler, and Gibbs has the larger effective sample size in every pair. At $\rho = 0.99$, 10,000 Metropolis steps of size $\sqrt{0.01} = 0.1$ are worth fewer than 10 independent draws.
+
+### Exercise 12
+
+Below the code that makes `results`, replace the line that prints it with a plot of `ess` against `rho`, with one colored line for each sampler. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: markov-chain-monte-carlo-12
+#| echo: false
+learnr2::question(
+  "Below the code that makes results, replace the line that prints it with a plot of ess against rho, with one colored line for each sampler. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: markov-chain-monte-carlo-12-answer
+#| echo: true
+#| fig-alt: "Line chart of effective sample size, on the y-axis, against correlation from 0 to 0.99, on the x-axis, with one colored line for Gibbs and one for Metropolis. Gibbs starts at 10,000 and Metropolis near 1,000, and both fall toward zero as the correlation nears 1."
+sample_exact <- function(n, rho) {
+  L <- t(chol(matrix(c(1, rho, rho, 1), nrow = 2)))
+  z <- L %*% matrix(rnorm(2 * n), nrow = 2)
+  tibble(z1 = z[1, ], z2 = z[2, ])
+}
+
+log_p <- function(z, rho) {
+  -(z[1]^2 - 2 * rho * z[1] * z[2] + z[2]^2) / (2 * (1 - rho^2))
+}
+
+metropolis <- function(n, step, rho) {
+  z <- c(0, 0)
+  out <- matrix(0, nrow = n, ncol = 3)
+  for (tau in 1:n) {
+    candidate <- z + rnorm(2, sd = step)
+    accept <- runif(1) < exp(log_p(candidate, rho) - log_p(z, rho))
+    if (accept) z <- candidate
+    out[tau, ] <- c(z, accept)
+  }
+  tibble(tau = 1:n, z1 = out[, 1], z2 = out[, 2], accepted = out[, 3] == 1)
+}
+
+gibbs <- function(n, rho) {
+  z <- c(0, 0)
+  out <- matrix(0, nrow = n, ncol = 2)
+  for (tau in 1:n) {
+    z[1] <- rnorm(1, rho * z[2], sqrt(1 - rho^2))
+    z[2] <- rnorm(1, rho * z[1], sqrt(1 - rho^2))
+    out[tau, ] <- z
+  }
+  tibble(tau = 1:n, z1 = out[, 1], z2 = out[, 2])
+}
+
+set.seed(1)
+results <- tibble(rho = c(0, 0.25, 0.5, 0.75, 0.9, 0.95, 0.99)) |>
+  mutate(Gibbs = map_dbl(rho, \(rho) effectiveSize(gibbs(10000, rho)$z1)),
+         Metropolis = map_dbl(rho, \(rho)
+           effectiveSize(metropolis(10000, sqrt(1 - rho), rho)$z1))) |>
+  pivot_longer(-rho, names_to = "sampler", values_to = "ess")
+
+results |>
+  ggplot(aes(x = rho, y = ess, color = sampler)) +
+  geom_line() +
+  geom_point()
+```
+
+###
+
+On this scale both lines seem to hit bottom by $\rho = 0.95$, which hides a further fall of nearly five times for Metropolis, from 46 to 10, between 0.95 and 0.99. A logarithmic scale shows equal ratios as equal distances, so that fall becomes visible.
+
+### Exercise 13
+
+Improve the plot. Put the effective sample size on a logarithmic scale, with commas in its labels, and add a dashed curve for the formula $10{,}000(1 - \rho^2)/(1 + \rho^2)$. Put the legend below the plot and give it a minimal theme. Add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: markov-chain-monte-carlo-13
+#| echo: false
+learnr2::question(
+  "Improve the plot. Put the effective sample size on a logarithmic scale, with commas in its labels, and add a dashed curve for the formula 10,000 (1 - rho^2) / (1 + rho^2). Put the legend below the plot and give it a minimal theme. Add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: markov-chain-monte-carlo-13-answer
+#| echo: true
+#| fig-alt: "Line chart of the effective sample size of z1, on a log scale, against correlation from 0 to 0.99 for Gibbs and Metropolis, with a dashed curve for the formula 10,000 (1 - rho^2) / (1 + rho^2). Both samplers fall nearly a hundredfold as the correlation nears 0.99, and Gibbs follows the formula and stays about ten times ahead of Metropolis."
+sample_exact <- function(n, rho) {
+  L <- t(chol(matrix(c(1, rho, rho, 1), nrow = 2)))
+  z <- L %*% matrix(rnorm(2 * n), nrow = 2)
+  tibble(z1 = z[1, ], z2 = z[2, ])
+}
+
+log_p <- function(z, rho) {
+  -(z[1]^2 - 2 * rho * z[1] * z[2] + z[2]^2) / (2 * (1 - rho^2))
+}
+
+metropolis <- function(n, step, rho) {
+  z <- c(0, 0)
+  out <- matrix(0, nrow = n, ncol = 3)
+  for (tau in 1:n) {
+    candidate <- z + rnorm(2, sd = step)
+    accept <- runif(1) < exp(log_p(candidate, rho) - log_p(z, rho))
+    if (accept) z <- candidate
+    out[tau, ] <- c(z, accept)
+  }
+  tibble(tau = 1:n, z1 = out[, 1], z2 = out[, 2], accepted = out[, 3] == 1)
+}
+
+gibbs <- function(n, rho) {
+  z <- c(0, 0)
+  out <- matrix(0, nrow = n, ncol = 2)
+  for (tau in 1:n) {
+    z[1] <- rnorm(1, rho * z[2], sqrt(1 - rho^2))
+    z[2] <- rnorm(1, rho * z[1], sqrt(1 - rho^2))
+    out[tau, ] <- z
+  }
+  tibble(tau = 1:n, z1 = out[, 1], z2 = out[, 2])
+}
+
+set.seed(1)
+results <- tibble(rho = c(0, 0.25, 0.5, 0.75, 0.9, 0.95, 0.99)) |>
+  mutate(Gibbs = map_dbl(rho, \(rho) effectiveSize(gibbs(10000, rho)$z1)),
+         Metropolis = map_dbl(rho, \(rho)
+           effectiveSize(metropolis(10000, sqrt(1 - rho), rho)$z1))) |>
+  pivot_longer(-rho, names_to = "sampler", values_to = "ess")
+
+results |>
+  ggplot(aes(x = rho, y = ess, color = sampler)) +
+  geom_function(fun = \(rho) 10000 * (1 - rho^2) / (1 + rho^2),
+                color = "black", linetype = "dashed", xlim = c(0, 0.99)) +
+  geom_line() +
+  geom_point() +
+  scale_y_log10(labels = scales::label_comma()) +
+  theme_minimal() +
+  theme(legend.position = "bottom") +
+  labs(
+    title = "Effective Sample Size by Correlation, Gibbs and Metropolis",
+    subtitle = "Effective sample size falls nearly a hundredfold from rho = 0 to 0.99, and Gibbs,\nfollowing its formula (dashed), stays about ten times ahead of Metropolis",
+    x = "Correlation between z1 and z2",
+    y = "Effective sample size of z1 (log scale)",
+    color = NULL,
+    caption = "Source: simulated chains of 10,000 steps on a bivariate Gaussian target, seed 1"
+  )
+```
+
+###
+
+The book's remedy for this random walk is *hybrid Monte Carlo* (Section 11.5), which follows the gradient of $\ln p(\mathbf{z})$ to move far along the ellipse in one proposal and so needs a number of steps of order $\sigma_{\max}/\sigma_{\min}$ rather than its square. Stan's sampler is an adaptive descendant of it.
+
+## Summary
+
+This tutorial covered Chapter 11: Sampling Methods from [*Pattern Recognition and Machine Learning*](https://www.microsoft.com/en-us/research/people/cmbishop/prml-book/) by Christopher M. Bishop. You have turned uniform random numbers into draws from other distributions, sampled a gamma distribution by rejection and by importance weighting and seen which wastes less, and then written Metropolis and Gibbs samplers for a correlated Gaussian and measured how much each one's draws were really worth.
+
+For more on Markov chain Monte Carlo, read Radford Neal's review, [*Probabilistic Inference Using Markov Chain Monte Carlo Methods*](https://glizen.com/radfordneal/review.abstract.html), which the chapter cites throughout. For Monte Carlo methods from a machine learning angle, read Chapters 29 and 30 of [*Information Theory, Inference, and Learning Algorithms*](https://www.inference.org.uk/itila/book.html) by David MacKay.
+
+### Exercise 1
+
+Render one last time. Your page should show your two plots. Commit and push.
+
+Open your repo on GitHub, click `analysis.qmd`, and paste the URL of that page below.
+
+```{r}
+#| label: summary-1
+#| echo: false
+learnr2::question(
+  "Render one last time. Your page should show your two plots. Commit and push. Open your repo on GitHub, click analysis.qmd, and paste the URL of that page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://github.com/your-github-username/sampling-methods/blob/main/analysis.qmd
+```
+
+###
+
+*Slice sampling* (the book's Section 11.4) avoids choosing a step size at all: it alternates a uniform height $u$ under $\widetilde{p}(z)$ with a uniform draw of $z$ from the region where $\widetilde{p}(z) > u$, stretching or shrinking that region as it goes.
+
+### Exercise 2
+
+Publish your analysis to GitHub Pages. In a bash Terminal, run:
+
+```bash
+quarto publish gh-pages analysis.qmd
+```
+
+Paste the URL of your published page below.
+
+```{r}
+#| label: summary-2
+#| echo: false
+learnr2::question(
+  "Publish your analysis to GitHub Pages. In a bash Terminal, run: quarto publish gh-pages analysis.qmd. Paste the URL of your published page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://your-github-username.github.io/sampling-methods/
+```
+
+###
+
+The samplers here never needed $Z_p$, but comparing models does, because a model's normalizing constant is its evidence. Importance sampling estimates it, as your weights estimated $\Gamma(10)$, and for hard targets the book chains together intermediate distributions whose ratios of constants are each easy to estimate (the book's Section 11.6).
+
+## Your Answers
+
+```{r}
+#| label: your-answers-1
+#| echo: false
+learnr2::question(
+  "How many minutes, approximately, did it take you to complete this
+  tutorial? For example, an hour and a half would be 90 minutes.",
+  type = "reflection_editable",
+  validate = "integer"
+)
+```
+
+```{r}
+#| label: your-answers-2
+#| echo: false
+learnr2::download_answers_button(filename_prefix = "sampling-methods")
+```

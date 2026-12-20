@@ -24,6 +24,7 @@ URL: https://learnr2-tutorials.github.io/bishop.prml/, https://github.com/learnr
 Imports:
     learnr2
 Suggests:
+    coda,
     DiceKriging,
     e1071,
     HMM,
@@ -31,6 +32,7 @@ Suggests:
     knitr,
     MASS,
     mclust,
+    mcmc,
     mvtnorm,
     nnet,
     quadprog,
