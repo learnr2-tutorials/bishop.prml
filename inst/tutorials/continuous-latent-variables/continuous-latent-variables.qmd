@@ -1,0 +1,1430 @@
+---
+title: "Continuous Latent Variables"
+subtitle: "Principal component analysis from the covariance matrix, probabilistic PCA fitted in closed form and by EM, factor analysis, and choosing the number of components."
+format: live-html
+engine: knitr
+toc: true
+toc-depth: 2
+learnr2:
+  ordering: 12
+---
+
+{{< include _extensions/r-wasm/live/_knitr.qmd >}}
+
+```{r}
+#| label: setup
+#| include: false
+library(tidyverse)
+library(mvtnorm)
+knitr::opts_chunk$set(out.width = "90%")
+```
+
+## Student Information
+
+```{r}
+#| label: student-information-1
+#| echo: false
+learnr2::student_info()
+```
+
+## Introduction
+
+This tutorial covers Chapter 12: Continuous Latent Variables from [*Pattern Recognition and Machine Learning*](https://www.microsoft.com/en-us/research/people/cmbishop/prml-book/) by Christopher M. Bishop. You will code principal component analysis from the eigenvectors of a covariance matrix, use it to compress lawyers' ratings of 43 judges, and then fit probabilistic PCA, first in closed form and then by EM, compare it with factor analysis, and let its likelihood choose how many components the data need.
+
+### Exercise 1
+
+You should be doing this tutorial in a repo named `continuous-latent-variables`. If you are not, create one and then connect to it.
+
+Create a new file, `analysis.qmd`, with the title `"Continuous Latent Variables"` and your name as the author. In a bash Terminal, render it:
+
+```bash
+quarto render analysis.qmd
+```
+
+Open `analysis.html` with Live Server (right-click it in the Explorer → **Open with Live Server**) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to "Render" when we want you to take these steps.
+
+Create a `.gitignore` with `analysis_files` followed by a blank line. Commit and push. Use AI however you like.
+
+If `show_file()` fails, it is probably because you have not yet loaded `library(learnr2)` in the R Terminal.
+
+In the R Terminal, run `show_file(".gitignore")`. CP/CR.
+
+```{r}
+#| label: introduction-1
+#| echo: false
+learnr2::question(
+  "You should be doing this tutorial in a repo named continuous-latent-variables. If you are not, create one and then connect to it. Create a new file, analysis.qmd, with the title \"Continuous Latent Variables\" and your name as the author. In a bash Terminal, render it: quarto render analysis.qmd Open analysis.html with Live Server (right-click it in the Explorer → Open with Live Server) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to \"Render\" when we want you to take these steps. Create a .gitignore with analysis_files followed by a blank line. Commit and push. Use AI however you like. If show_file() fails, it is probably because you have not yet loaded library(learnr2) in the R Terminal. In the R Terminal, run show_file(\".gitignore\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_files
+```
+
+###
+
+Real data often sit close to a surface with far fewer dimensions than the space that holds them. Bishop's example pastes a single handwritten digit into 100 by 100 pixel images at random positions and angles, so that each image is a point in 10,000 dimensions, yet just three numbers, two shifts and one rotation, account for every difference between them.
+
+### Exercise 2
+
+Add a chunk to `analysis.qmd` that loads the **[tidyverse](https://www.tidyverse.org/)** and **[mvtnorm](https://cran.r-project.org/package=mvtnorm)**, with `#| message: false` so the startup messages stay out of the rendered page. Add `execute: echo: false` to the YAML header. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: introduction-2
+#| echo: false
+learnr2::question(
+  "Add a chunk to analysis.qmd that loads the tidyverse and mvtnorm, with #| message: false so the startup messages stay out of the rendered page. Add execute: echo: false to the YAML header. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+library(tidyverse)
+library(mvtnorm)
+```
+
+###
+
+Those few hidden numbers are *latent variables*: we see the images, never the shifts and rotation that made them. The chapter's models generate data in two steps, first choosing a point on the low-dimensional surface and then adding noise, and when both steps are Gaussian and the map from latent to observed space is linear, the result is probabilistic PCA or its close cousin, factor analysis.
+
+## Principal component analysis
+
+Principal component analysis, or PCA, looks for the directions in which a data set varies most. You will code it from the covariance matrix of lawyers' ratings of judges, check it against R's `prcomp()`, and measure how much is lost when each judge's twelve numbers are cut down to a few.
+
+### Exercise 1
+
+Add a chunk that turns `USJudgeRatings`, a data frame that comes with R, into a tibble called `judges`, with the judges' names, which are now row names, moved into a column called `judge`. Print `judges`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: principal-component-analysis-1
+#| echo: false
+learnr2::question(
+  "Add a chunk that turns USJudgeRatings, a data frame that comes with R, into a tibble called judges, with the judges' names, which are now row names, moved into a column called judge. Print judges. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: principal-component-analysis-1-answer
+#| echo: true
+judges <- USJudgeRatings |>
+  rownames_to_column("judge") |>
+  as_tibble()
+
+judges
+```
+
+###
+
+The help page describes the data as "Lawyers' ratings of state judges in the US Superior Court," from the *New Haven Register* of 14 January 1977. Eleven columns are ratings, from `INTG`, "Judicial integrity," to `RTEN`, "Worthy of retention," but the first, `CONT`, is the "Number of contacts of lawyer with judge."
+
+### Exercise 2
+
+Add a new chunk that shows the correlation between every pair of the 12 numeric columns of `judges`, rounded to two decimals. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: principal-component-analysis-2
+#| echo: false
+learnr2::question(
+  "Add a new chunk that shows the correlation between every pair of the 12 numeric columns of judges, rounded to two decimals. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: principal-component-analysis-2-answer
+#| echo: true
+judges |>
+  select(-judge) |>
+  cor() |>
+  round(2)
+```
+
+###
+
+The eleven ratings correlate with one another at 0.74 to 0.99, while `CONT` correlates with them at only -0.15 to 0.14. Each judge is a point in 12 dimensions, but ratings that rise and fall together pull those points close to a much smaller subspace, which is what PCA finds.
+
+### Exercise 3
+
+The book's covariance matrix divides by $N$: $\mathbf{S} = \frac{1}{N}\sum_{n=1}^{N} (\mathbf{x}_n - \overline{\mathbf{x}})(\mathbf{x}_n - \overline{\mathbf{x}})^{\mathrm{T}}$ (the book's (12.3)), where $\overline{\mathbf{x}}$ is the mean of the data points (the book's (12.1)).
+
+Replace the code in that chunk. Make `X`, a matrix of the 12 numeric columns of `judges`, then `X_c`, which is `X` with each column's mean subtracted, and then `S`, computed from `X_c` with matrix algebra. Print the diagonal of `S`, rounded to three decimals. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: principal-component-analysis-3
+#| echo: false
+learnr2::question(
+  "The book's covariance matrix divides by N: S = 1/N times the sum over n of (x_n - xbar)(x_n - xbar)^T (the book's (12.3)), where xbar is the mean of the data points (the book's (12.1)). Replace the code in that chunk. Make X, a matrix of the 12 numeric columns of judges, then X_c, which is X with each column's mean subtracted, and then S, computed from X_c with matrix algebra. Print the diagonal of S, rounded to three decimals. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: principal-component-analysis-3-answer
+#| echo: true
+X <- judges |>
+  select(-judge) |>
+  as.matrix()
+X_c <- scale(X, scale = FALSE)
+S <- crossprod(X_c) / nrow(X)
+
+diag(S) |>
+  round(3)
+```
+
+###
+
+The variances run from 0.579 for `INTG` to 1.278 for `DMNR`, all on the same scale, so PCA can work with $\mathbf{S}$ as it is. When variables differ in units or in spread, as Old Faithful's waiting times run about ten times longer than its eruptions, the book first *standardizes* each one to mean 0 and variance 1, which turns $\mathbf{S}$ into the *correlation matrix* (the book's (12.22)).
+
+### Exercise 4
+
+Project every point onto a unit vector $\mathbf{u}_1$, and the projections have variance $\mathbf{u}_1^{\mathrm{T}}\mathbf{S}\mathbf{u}_1$. That variance is largest when $\mathbf{u}_1$ is the eigenvector of $\mathbf{S}$ with the largest eigenvalue, $\lambda_1$, and the variance then equals $\lambda_1$ (the book's (12.5) and (12.6)).
+
+Keep the code that makes `X`, `X_c`, and `S`. Add `eig`, the eigendecomposition of `S`, and replace the printed diagonal with a table that shows, for each of the 12 components, its eigenvalue, its share of the sum of the eigenvalues, and the cumulative share. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: principal-component-analysis-4
+#| echo: false
+learnr2::question(
+  "Project every point onto a unit vector u_1, and the projections have variance u_1^T S u_1. That variance is largest when u_1 is the eigenvector of S with the largest eigenvalue, lambda_1, and the variance then equals lambda_1 (the book's (12.5) and (12.6)). Keep the code that makes X, X_c, and S. Add eig, the eigendecomposition of S, and replace the printed diagonal with a table that shows, for each of the 12 components, its eigenvalue, its share of the sum of the eigenvalues, and the cumulative share. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: principal-component-analysis-4-answer
+#| echo: true
+X <- judges |>
+  select(-judge) |>
+  as.matrix()
+X_c <- scale(X, scale = FALSE)
+S <- crossprod(X_c) / nrow(X)
+eig <- eigen(S)
+
+tibble(component = 1:12, eigenvalue = eig$values) |>
+  mutate(share = eigenvalue / sum(eigenvalue),
+         cumulative = cumsum(share))
+```
+
+###
+
+The first component carries 84.8% of the variance and the first two carry 93.8%, while the last eight carry less than 2% between them. Each later component is the direction of greatest variance among those at right angles to the ones already chosen, which makes the first $M$ components the eigenvectors with the $M$ largest eigenvalues.
+
+### Exercise 5
+
+Keep the code that makes `eig`. Replace the table with one that shows, for each component, the eigenvalue from `eig`, the variance that `prcomp()` reports for the same component, and the ratio of the second to the first. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: principal-component-analysis-5
+#| echo: false
+learnr2::question(
+  "Keep the code that makes eig. Replace the table with one that shows, for each component, the eigenvalue from eig, the variance that prcomp() reports for the same component, and the ratio of the second to the first. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: principal-component-analysis-5-answer
+#| echo: true
+X <- judges |>
+  select(-judge) |>
+  as.matrix()
+X_c <- scale(X, scale = FALSE)
+S <- crossprod(X_c) / nrow(X)
+eig <- eigen(S)
+
+tibble(component = 1:12, eigenvalue = eig$values,
+       prcomp = prcomp(X)$sdev^2) |>
+  mutate(ratio = prcomp / eigenvalue)
+```
+
+###
+
+The ratio is 1.02 for every component, which is 43/42: `prcomp()` divides by $N - 1$, as `cov()` does, while the book divides by $N$, which gives the maximum likelihood estimate. `prcomp()` also never forms $\mathbf{S}$, taking a singular value decomposition of the centred data instead, which loses fewer digits, as QR beat the normal equations in the Introduction tutorial.
+
+### Exercise 6
+
+Replace the table with one that shows, for each of the 12 variables, its weight in each of the first two eigenvectors, `u1` and `u2`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: principal-component-analysis-6
+#| echo: false
+learnr2::question(
+  "Replace the table with one that shows, for each of the 12 variables, its weight in each of the first two eigenvectors, u1 and u2. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: principal-component-analysis-6-answer
+#| echo: true
+X <- judges |>
+  select(-judge) |>
+  as.matrix()
+X_c <- scale(X, scale = FALSE)
+S <- crossprod(X_c) / nrow(X)
+eig <- eigen(S)
+
+tibble(variable = colnames(X),
+       u1 = eig$vectors[, 1],
+       u2 = eig$vectors[, 2])
+```
+
+###
+
+`u1` weights all eleven ratings alike, from -0.235 to -0.359, and gives `CONT` only 0.006, so it measures a judge's overall standing, while `u2` is almost pure `CONT`, at 0.933. An eigenvector's sign is arbitrary, since $-\mathbf{u}_1$ spans the same direction, so your code may print these weights with their signs reversed.
+
+### Exercise 7
+
+The projection of judge $n$ onto component $i$ is $\mathbf{u}_i^{\mathrm{T}}(\mathbf{x}_n - \overline{\mathbf{x}})$.
+
+Keep the code that makes `eig`. Replace the table with code that makes `scores`, a tibble with each judge's name and projections onto the first two components, `z1` and `z2`. Print `scores`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: principal-component-analysis-7
+#| echo: false
+learnr2::question(
+  "The projection of judge n onto component i is u_i^T (x_n - xbar). Keep the code that makes eig. Replace the table with code that makes scores, a tibble with each judge's name and projections onto the first two components, z1 and z2. Print scores. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: principal-component-analysis-7-answer
+#| echo: true
+X <- judges |>
+  select(-judge) |>
+  as.matrix()
+X_c <- scale(X, scale = FALSE)
+S <- crossprod(X_c) / nrow(X)
+eig <- eigen(S)
+
+z <- X_c %*% eig$vectors[, 1:2]
+scores <- tibble(judge = judges$judge, z1 = z[, 1], z2 = z[, 2])
+
+scores
+```
+
+###
+
+Because `u1`'s weights are negative, a large `z1` means low ratings: Cohen, at 7.58, and Bracken, at 6.75, are among the worst-rated judges, as their rows of `judges` show. Callahan's `z2` of 2.94 comes from his `CONT` of 10.6, the most contacts of any judge.
+
+### Exercise 8
+
+Below the code that makes `scores`, replace the line that prints it with a scatterplot of `z2` against `z1`, one point per judge. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: principal-component-analysis-8
+#| echo: false
+learnr2::question(
+  "Below the code that makes scores, replace the line that prints it with a scatterplot of z2 against z1, one point per judge. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: principal-component-analysis-8-answer
+#| echo: true
+#| fig-alt: "Scatterplot of the 43 judges' projections onto the second principal component, z2, against their projections onto the first, z1. The points spread about three times as widely along z1 as along z2, with a few judges far out on the right."
+X <- judges |>
+  select(-judge) |>
+  as.matrix()
+X_c <- scale(X, scale = FALSE)
+S <- crossprod(X_c) / nrow(X)
+eig <- eigen(S)
+
+z <- X_c %*% eig$vectors[, 1:2]
+scores <- tibble(judge = judges$judge, z1 = z[, 1], z2 = z[, 2])
+
+scores |>
+  ggplot(aes(x = z1, y = z2)) +
+  geom_point()
+```
+
+###
+
+The variances of `z1` and `z2` are the eigenvalues 8.97 and 0.953, so the judges spread about three times as far along `z1` as along `z2`, as the ranges of the two axes show. Plotting the projections onto the first two components is the standard way to look at data with many variables, and the book does it for its oil pipeline measurements, coloring each point by which of three kinds of flow produced it.
+
+### Exercise 9
+
+Keep $M$ components, and each point $\mathbf{x}_n$ is approximated by $\widetilde{\mathbf{x}}_n = \overline{\mathbf{x}} + \sum_{i=1}^{M} (\mathbf{x}_n^{\mathrm{T}}\mathbf{u}_i - \overline{\mathbf{x}}^{\mathrm{T}}\mathbf{u}_i)\,\mathbf{u}_i$ (the book's (12.20)). The distortion is the mean squared distance $J = \frac{1}{N}\sum_{n=1}^{N} \|\mathbf{x}_n - \widetilde{\mathbf{x}}_n\|^2$ (the book's (12.11)).
+
+Keep the code that makes `eig`. Replace the rest of the chunk with code that makes `X_hat`, the approximation of every judge from the first two components, and then shows two numbers: $J$ computed from `X` and `X_hat`, and the sum of the eigenvalues of the ten components left out. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: principal-component-analysis-9
+#| echo: false
+learnr2::question(
+  "Keep M components, and each point x_n is approximated by x~_n = xbar + the sum over i from 1 to M of (x_n^T u_i - xbar^T u_i) u_i (the book's (12.20)). The distortion is the mean squared distance J = 1/N times the sum over n of ||x_n - x~_n||^2 (the book's (12.11)). Keep the code that makes eig. Replace the rest of the chunk with code that makes X_hat, the approximation of every judge from the first two components, and then shows two numbers: J computed from X and X_hat, and the sum of the eigenvalues of the ten components left out. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: principal-component-analysis-9-answer
+#| echo: true
+X <- judges |>
+  select(-judge) |>
+  as.matrix()
+X_c <- scale(X, scale = FALSE)
+S <- crossprod(X_c) / nrow(X)
+eig <- eigen(S)
+
+U <- eig$vectors[, 1:2]
+X_hat <- sweep(X_c %*% U %*% t(U), 2, colMeans(X), "+")
+
+c(direct = mean(rowSums((X - X_hat)^2)),
+  eigenvalues = sum(eig$values[3:12]))
+```
+
+###
+
+Both come to 0.6589479: $J$ is the sum of the eigenvalues left out (the book's (12.18)). So the subspace that loses the least in squared distance, Pearson's definition of PCA from 1901, is the same one that keeps the most variance, Hotelling's definition from 1933.
+
+### Exercise 10
+
+Keep the code that makes `eig`. Replace the rest of the chunk with a function, `recon_error()`, that takes `M` and returns $J$ for the approximation from the first `M` components. Use it to make `errors`, a tibble that shows, for each `M` from 0 to 11, $J$ and the sum of the eigenvalues left out. Print `errors`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: principal-component-analysis-10
+#| echo: false
+learnr2::question(
+  "Keep the code that makes eig. Replace the rest of the chunk with a function, recon_error(), that takes M and returns J for the approximation from the first M components. Use it to make errors, a tibble that shows, for each M from 0 to 11, J and the sum of the eigenvalues left out. Print errors. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: principal-component-analysis-10-answer
+#| echo: true
+X <- judges |>
+  select(-judge) |>
+  as.matrix()
+X_c <- scale(X, scale = FALSE)
+S <- crossprod(X_c) / nrow(X)
+eig <- eigen(S)
+
+recon_error <- function(M) {
+  U <- eig$vectors[, seq_len(M), drop = FALSE]
+  mean(rowSums((X_c - X_c %*% U %*% t(U))^2))
+}
+
+errors <- tibble(M = 0:11) |>
+  mutate(J = map_dbl(M, recon_error),
+         discarded = map_dbl(M, \(M) sum(tail(eig$values, 12 - M))))
+
+errors
+```
+
+###
+
+At $M = 0$ every judge is replaced by the mean, and $J$ is 10.6, the total variance, while at $M = 11$ only 0.00189 is lost and at $M = 12$ nothing is, since keeping every component just rotates the axes. Keeping two components stores each judge as 2 numbers instead of 12, plus the mean and two eigenvectors that all judges share, which is PCA as *data compression*.
+
+### Exercise 11
+
+Below the code that makes `errors`, replace the line that prints it with a plot of $J$ against `M`, with points joined by a line. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: principal-component-analysis-11
+#| echo: false
+learnr2::question(
+  "Below the code that makes errors, replace the line that prints it with a plot of J against M, with points joined by a line. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: principal-component-analysis-11-answer
+#| echo: true
+#| fig-alt: "Line chart of the reconstruction error J, on the y-axis, against the number of components M from 0 to 11, on the x-axis. J drops from above 10 at M = 0 to below 2 at M = 1, then creeps toward zero."
+X <- judges |>
+  select(-judge) |>
+  as.matrix()
+X_c <- scale(X, scale = FALSE)
+S <- crossprod(X_c) / nrow(X)
+eig <- eigen(S)
+
+recon_error <- function(M) {
+  U <- eig$vectors[, seq_len(M), drop = FALSE]
+  mean(rowSums((X_c - X_c %*% U %*% t(U))^2))
+}
+
+errors <- tibble(M = 0:11) |>
+  mutate(J = map_dbl(M, recon_error),
+         discarded = map_dbl(M, \(M) sum(tail(eig$values, 12 - M))))
+
+errors |>
+  ggplot(aes(x = M, y = J)) +
+  geom_line() +
+  geom_point()
+```
+
+###
+
+The first component removes more error, 10.6 minus 1.61, than all the others put together. The book's handwritten threes, with 784 pixels each, give a similar curve that falls steeply and then trails off over hundreds of components.
+
+### Exercise 12
+
+Improve the plot. Show $J$ as a share of the total variance, its value at $M = 0$, with percentage labels, and show every `M` on the x-axis. Give it a minimal theme. Add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: principal-component-analysis-12
+#| echo: false
+learnr2::question(
+  "Improve the plot. Show J as a share of the total variance, its value at M = 0, with percentage labels, and show every M on the x-axis. Give it a minimal theme. Add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: principal-component-analysis-12-answer
+#| echo: true
+#| fig-alt: "Line chart of the share of the variance lost, from 0% to 100%, against the number of principal components M from 0 to 11. The share falls from 100% at M = 0 to about 15% at M = 1, and is close to zero from M = 3 on, showing that the twelve numbers for each judge are close to a single number."
+X <- judges |>
+  select(-judge) |>
+  as.matrix()
+X_c <- scale(X, scale = FALSE)
+S <- crossprod(X_c) / nrow(X)
+eig <- eigen(S)
+
+recon_error <- function(M) {
+  U <- eig$vectors[, seq_len(M), drop = FALSE]
+  mean(rowSums((X_c - X_c %*% U %*% t(U))^2))
+}
+
+errors <- tibble(M = 0:11) |>
+  mutate(J = map_dbl(M, recon_error),
+         discarded = map_dbl(M, \(M) sum(tail(eig$values, 12 - M))))
+
+errors |>
+  mutate(share = J / first(J)) |>
+  ggplot(aes(x = M, y = share)) +
+  geom_line() +
+  geom_point() +
+  scale_x_continuous(breaks = 0:11) +
+  scale_y_continuous(labels = scales::label_percent()) +
+  theme_minimal() +
+  labs(
+    title = "Reconstruction Error by Number of Principal Components",
+    subtitle = "Projecting the judges onto one component loses 15% of the variance\nin their twelve numbers, and projecting onto three loses 3%",
+    x = "Number of components M",
+    y = "Share of variance lost",
+    caption = "Source: USJudgeRatings, lawyers' ratings of 43 judges (New Haven Register, 1977)"
+  )
+```
+
+###
+
+PCA can also *whiten* data: divide each projection by $\sqrt{\lambda_i}$, and the new variables have mean 0 and the identity as their covariance matrix (the book's (12.24) and (12.25)). Here that would multiply the last component, whose eigenvalue is 0.00189, by about 23, blowing up whatever noise lives in that direction.
+
+### Exercise 13
+
+Commit `analysis.qmd` with the message below, and push.
+
+```default
+Compute principal components of the judge ratings
+```
+
+In the bash Terminal, run `git log --oneline -3`. CP/CR.
+
+```{r}
+#| label: principal-component-analysis-13
+#| echo: false
+learnr2::question(
+  "Commit analysis.qmd with the message below, and push. Compute principal components of the judge ratings In the bash Terminal, run git log --oneline -3. CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+8c41d2e (HEAD -> main, origin/main) Compute principal components of the judge ratings
+2f6a9b1 Create analysis.qmd
+d07e3c5 Initial commit
+```
+
+###
+
+With fewer points than dimensions, such as a few hundred images of a million pixels each, at least $D - N + 1$ eigenvalues of $\mathbf{S}$ are zero, and the $D \times D$ eigenproblem is too big to solve. The book instead decomposes the $N \times N$ matrix $\frac{1}{N}\mathbf{X}\mathbf{X}^{\mathrm{T}}$, which has the same nonzero eigenvalues, and maps each of its eigenvectors back into data space with $\mathbf{X}^{\mathrm{T}}$ (the book's (12.28) to (12.30)).
+
+## Probabilistic PCA
+
+PCA as you have coded it is a projection, not a model: it says nothing about how likely a new point is. Probabilistic PCA turns it into a model of how the data were made, so you can simulate from it, fit it by maximum likelihood, and use the likelihood to decide how many components to keep.
+
+### Exercise 1
+
+In probabilistic PCA, an observation in $D$ dimensions is $\mathbf{x} = \mathbf{W}\mathbf{z} + \boldsymbol{\mu} + \boldsymbol{\epsilon}$ (the book's (12.33)), where the latent $\mathbf{z}$ is a standard Gaussian in $M$ dimensions, $\mathbf{W}$ is a $D \times M$ matrix, and $\boldsymbol{\epsilon}$ is Gaussian noise with covariance $\sigma^2\mathbf{I}$.
+
+Start a new chunk. Set the seed to 1 and make `W_true`, a 10 by 3 matrix of Gaussian draws with standard deviation 0.5. Then write a function, `make_data()`, that takes `N` and returns an `N` by 10 matrix of draws from this model with $\boldsymbol{\mu} = \mathbf{0}$ and $\sigma = 0.5$, drawing the `N` by 3 matrix of latent values first and the noise second. Use it to make `train` and then `valid`, with 300 rows each. Print the first six rows of `train`, rounded to two decimals. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: probabilistic-pca-1
+#| echo: false
+learnr2::question(
+  "In probabilistic PCA, an observation in D dimensions is x = W z + mu + epsilon (the book's (12.33)), where the latent z is a standard Gaussian in M dimensions, W is a D x M matrix, and epsilon is Gaussian noise with covariance sigma^2 I. Start a new chunk. Set the seed to 1 and make W_true, a 10 by 3 matrix of Gaussian draws with standard deviation 0.5. Then write a function, make_data(), that takes N and returns an N by 10 matrix of draws from this model with mu = 0 and sigma = 0.5, drawing the N by 3 matrix of latent values first and the noise second. Use it to make train and then valid, with 300 rows each. Print the first six rows of train, rounded to two decimals. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: probabilistic-pca-1-answer
+#| echo: true
+set.seed(1)
+W_true <- matrix(rnorm(30, sd = 0.5), nrow = 10, ncol = 3)
+
+make_data <- function(N) {
+  z <- matrix(rnorm(N * 3), nrow = N, ncol = 3)
+  z %*% t(W_true) + matrix(rnorm(N * 10, sd = 0.5), nrow = N, ncol = 10)
+}
+
+train <- make_data(300)
+valid <- make_data(300)
+
+round(head(train), 2)
+```
+
+###
+
+This follows the book's synthetic test of probabilistic PCA, 300 points in 10 dimensions with 3 directions of high variance, and we know the answers: $M = 3$ and $\sigma^2 = 0.25$. Averaged over $\mathbf{z}$, each $\mathbf{x}$ is Gaussian with mean $\boldsymbol{\mu}$ and covariance $\mathbf{C} = \mathbf{W}\mathbf{W}^{\mathrm{T}} + \sigma^2\mathbf{I}$ (the book's (12.35) and (12.36)), a flattened cloud that is wide along the columns of $\mathbf{W}$ and thin in every other direction.
+
+### Exercise 2
+
+Add a new chunk that prints the eigenvalues of the covariance matrix of `train`, with $N$ as the divisor. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: probabilistic-pca-2
+#| echo: false
+learnr2::question(
+  "Add a new chunk that prints the eigenvalues of the covariance matrix of train, with N as the divisor. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: probabilistic-pca-2-answer
+#| echo: true
+S <- crossprod(scale(train, scale = FALSE)) / nrow(train)
+
+eigen(S)$values
+```
+
+###
+
+Three eigenvalues stand out, 5.18, 1.74, and 0.775, and the other seven, from 0.217 to 0.344, are all estimates of the same noise variance, 0.25, scattered by sampling. A gap like this points straight to $M = 3$, but the book warns that real data seldom show one.
+
+### Exercise 3
+
+Tipping and Bishop showed that the likelihood is largest when $\mathbf{W}_{\text{ML}} = \mathbf{U}_M(\mathbf{L}_M - \sigma^2\mathbf{I})^{1/2}\mathbf{R}$ (the book's (12.45)), where the columns of $\mathbf{U}_M$ are the eigenvectors of $\mathbf{S}$ with the $M$ largest eigenvalues, $\mathbf{L}_M$ is the diagonal matrix of those eigenvalues, and $\mathbf{R}$ is any rotation. The noise variance is $\sigma^2_{\text{ML}} = \frac{1}{D - M}\sum_{i=M+1}^{D} \lambda_i$ (the book's (12.46)), and $\boldsymbol{\mu}_{\text{ML}} = \overline{\mathbf{x}}$.
+
+Replace the code in that chunk with a function, `ppca_ml()`, that takes a data matrix `X` and `M` and returns a list of `mu`, `W`, with $\mathbf{R} = \mathbf{I}$, and `sigma2`. Use it to fit $M = 3$ to `train`, and print `sigma2`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: probabilistic-pca-3
+#| echo: false
+learnr2::question(
+  "Tipping and Bishop showed that the likelihood is largest when W_ML = U_M (L_M - sigma^2 I)^(1/2) R (the book's (12.45)), where the columns of U_M are the eigenvectors of S with the M largest eigenvalues, L_M is the diagonal matrix of those eigenvalues, and R is any rotation. The noise variance is sigma^2_ML = 1/(D - M) times the sum of the eigenvalues lambda_i from i = M + 1 to D (the book's (12.46)), and mu_ML = xbar. Replace the code in that chunk with a function, ppca_ml(), that takes a data matrix X and M and returns a list of mu, W, with R = I, and sigma2. Use it to fit M = 3 to train, and print sigma2. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: probabilistic-pca-3-answer
+#| echo: true
+ppca_ml <- function(X, M) {
+  e <- eigen(crossprod(scale(X, scale = FALSE)) / nrow(X))
+  sigma2 <- mean(tail(e$values, ncol(X) - M))
+  W <- e$vectors[, 1:M, drop = FALSE] %*%
+    diag(sqrt(e$values[1:M] - sigma2), M)
+  list(mu = colMeans(X), W = W, sigma2 = sigma2)
+}
+
+ppca_ml(train, 3)$sigma2
+```
+
+###
+
+$\sigma^2_{\text{ML}}$ is 0.269, the average of the seven smallest eigenvalues, close to the true 0.25. Each column of $\mathbf{W}$ is an eigenvector stretched by $\sqrt{\lambda_i - \sigma^2}$, because the variance $\lambda_i$ along $\mathbf{u}_i$ splits into $\lambda_i - \sigma^2$ from the latent variable and $\sigma^2$ from the noise, which is added in every direction.
+
+### Exercise 4
+
+The log likelihood of the data is $\ln p(\mathbf{X}|\boldsymbol{\mu}, \mathbf{W}, \sigma^2) = -\frac{ND}{2}\ln(2\pi) - \frac{N}{2}\ln|\mathbf{C}| - \frac{1}{2}\sum_{n=1}^{N}(\mathbf{x}_n - \boldsymbol{\mu})^{\mathrm{T}}\mathbf{C}^{-1}(\mathbf{x}_n - \boldsymbol{\mu})$ (the book's (12.43)).
+
+Keep `ppca_ml()`. Add a function, `loglik()`, that takes a fit from `ppca_ml()` and a data matrix and computes this with matrix algebra. Replace the rest with code that fits $M = 3$ to `train` and shows two numbers: `loglik()` for `train`, and the sum of the log densities of the rows of `train` from `dmvnorm()`, in **mvtnorm**, with the same mean and covariance. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: probabilistic-pca-4
+#| echo: false
+learnr2::question(
+  "The log likelihood of the data is ln p(X | mu, W, sigma^2) = -(N D / 2) ln(2 pi) - (N / 2) ln|C| - 1/2 times the sum over n of (x_n - mu)^T C^-1 (x_n - mu) (the book's (12.43)). Keep ppca_ml(). Add a function, loglik(), that takes a fit from ppca_ml() and a data matrix and computes this with matrix algebra. Replace the rest with code that fits M = 3 to train and shows two numbers: loglik() for train, and the sum of the log densities of the rows of train from dmvnorm(), in mvtnorm, with the same mean and covariance. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: probabilistic-pca-4-answer
+#| echo: true
+ppca_ml <- function(X, M) {
+  e <- eigen(crossprod(scale(X, scale = FALSE)) / nrow(X))
+  sigma2 <- mean(tail(e$values, ncol(X) - M))
+  W <- e$vectors[, 1:M, drop = FALSE] %*%
+    diag(sqrt(e$values[1:M] - sigma2), M)
+  list(mu = colMeans(X), W = W, sigma2 = sigma2)
+}
+
+loglik <- function(fit, X) {
+  D <- ncol(X)
+  C <- tcrossprod(fit$W) + fit$sigma2 * diag(D)
+  X_c <- sweep(X, 2, fit$mu)
+  -nrow(X) / 2 * (D * log(2 * pi) + log(det(C))) -
+    sum((X_c %*% solve(C)) * X_c) / 2
+}
+
+fit <- ppca_ml(train, 3)
+
+c(by_hand = loglik(fit, train),
+  dmvnorm = sum(dmvnorm(train, fit$mu,
+                        tcrossprod(fit$W) + fit$sigma2 * diag(10),
+                        log = TRUE)))
+```
+
+###
+
+Both give -3171.499. Inverting the $D \times D$ matrix $\mathbf{C}$ costs $O(D^3)$, but a matrix identity reduces it to inverting the $M \times M$ matrix $\mathbf{M} = \mathbf{W}^{\mathrm{T}}\mathbf{W} + \sigma^2\mathbf{I}$ (the book's (12.40) and (12.41)), which matters when $D$ runs to thousands.
+
+### Exercise 5
+
+EM finds the same maximum by iteration, treating each $\mathbf{z}_n$ as missing data. The E step computes, for each point, $\mathbb{E}[\mathbf{z}_n] = \mathbf{M}^{-1}\mathbf{W}^{\mathrm{T}}(\mathbf{x}_n - \overline{\mathbf{x}})$ and $\mathbb{E}[\mathbf{z}_n\mathbf{z}_n^{\mathrm{T}}] = \sigma^2\mathbf{M}^{-1} + \mathbb{E}[\mathbf{z}_n]\mathbb{E}[\mathbf{z}_n]^{\mathrm{T}}$ (the book's (12.54) and (12.55)). The M step sets $\mathbf{W}_{\text{new}} = \left[\sum_n (\mathbf{x}_n - \overline{\mathbf{x}})\mathbb{E}[\mathbf{z}_n]^{\mathrm{T}}\right]\left[\sum_n \mathbb{E}[\mathbf{z}_n\mathbf{z}_n^{\mathrm{T}}]\right]^{-1}$ and $\sigma^2_{\text{new}} = \frac{1}{ND}\sum_n \left\{\|\mathbf{x}_n - \overline{\mathbf{x}}\|^2 - 2\mathbb{E}[\mathbf{z}_n]^{\mathrm{T}}\mathbf{W}_{\text{new}}^{\mathrm{T}}(\mathbf{x}_n - \overline{\mathbf{x}}) + \text{Tr}\left(\mathbb{E}[\mathbf{z}_n\mathbf{z}_n^{\mathrm{T}}]\mathbf{W}_{\text{new}}^{\mathrm{T}}\mathbf{W}_{\text{new}}\right)\right\}$ (the book's (12.56) and (12.57)).
+
+Keep both functions. Add a function, `ppca_em()`, that takes a data matrix, `M`, and a number of iterations, starts from $\mathbf{W}$ equal to the first `M` columns of the identity matrix and $\sigma^2 = 1$, and returns `mu`, `W`, and `sigma2` after that many iterations. Replace the rest with code that shows `sigma2` from 100 iterations of `ppca_em()` on `train` with $M = 3$, next to `sigma2` from `ppca_ml()`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: probabilistic-pca-5
+#| echo: false
+learnr2::question(
+  "EM finds the same maximum by iteration, treating each z_n as missing data. The E step computes, for each point, E[z_n] = M^-1 W^T (x_n - xbar) and E[z_n z_n^T] = sigma^2 M^-1 + E[z_n] E[z_n]^T (the book's (12.54) and (12.55)). The M step sets W_new = [sum over n of (x_n - xbar) E[z_n]^T] [sum over n of E[z_n z_n^T]]^-1 and sigma^2_new = 1/(N D) times the sum over n of { ||x_n - xbar||^2 - 2 E[z_n]^T W_new^T (x_n - xbar) + Tr(E[z_n z_n^T] W_new^T W_new) } (the book's (12.56) and (12.57)). Keep both functions. Add a function, ppca_em(), that takes a data matrix, M, and a number of iterations, starts from W equal to the first M columns of the identity matrix and sigma^2 = 1, and returns mu, W, and sigma2 after that many iterations. Replace the rest with code that shows sigma2 from 100 iterations of ppca_em() on train with M = 3, next to sigma2 from ppca_ml(). Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: probabilistic-pca-5-answer
+#| echo: true
+ppca_ml <- function(X, M) {
+  e <- eigen(crossprod(scale(X, scale = FALSE)) / nrow(X))
+  sigma2 <- mean(tail(e$values, ncol(X) - M))
+  W <- e$vectors[, 1:M, drop = FALSE] %*%
+    diag(sqrt(e$values[1:M] - sigma2), M)
+  list(mu = colMeans(X), W = W, sigma2 = sigma2)
+}
+
+loglik <- function(fit, X) {
+  D <- ncol(X)
+  C <- tcrossprod(fit$W) + fit$sigma2 * diag(D)
+  X_c <- sweep(X, 2, fit$mu)
+  -nrow(X) / 2 * (D * log(2 * pi) + log(det(C))) -
+    sum((X_c %*% solve(C)) * X_c) / 2
+}
+
+ppca_em <- function(X, M, iterations) {
+  N <- nrow(X)
+  D <- ncol(X)
+  X_c <- scale(X, scale = FALSE)
+  W <- diag(1, D, M)
+  sigma2 <- 1
+  for (i in seq_len(iterations)) {
+    M_inv <- solve(crossprod(W) + sigma2 * diag(M))
+    Ez <- X_c %*% W %*% M_inv
+    Ezz <- N * sigma2 * M_inv + crossprod(Ez)
+    W <- crossprod(X_c, Ez) %*% solve(Ezz)
+    sigma2 <- (sum(X_c^2) - 2 * sum((Ez %*% t(W)) * X_c) +
+                 sum(diag(Ezz %*% crossprod(W)))) / (N * D)
+  }
+  list(mu = colMeans(X), W = W, sigma2 = sigma2)
+}
+
+c(em = ppca_em(train, 3, 100)$sigma2,
+  closed_form = ppca_ml(train, 3)$sigma2)
+```
+
+###
+
+The two agree to six decimals, 0.2693899 against 0.2693898. EM never forms $\mathbf{S}$: each step costs $O(NDM)$ rather than the $O(ND^2)$ of computing $\mathbf{S}$, which pays when $D$ is large and $M$ small, and the same machinery fills in values missing from the data.
+
+### Exercise 6
+
+Keep the three functions. Replace the comparison with a table that shows the log likelihood of `train` under the $M = 3$ model from `ppca_em()` after 0, 1, 2, 5, 10, 20, 50, and 100 iterations. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: probabilistic-pca-6
+#| echo: false
+learnr2::question(
+  "Keep the three functions. Replace the comparison with a table that shows the log likelihood of train under the M = 3 model from ppca_em() after 0, 1, 2, 5, 10, 20, 50, and 100 iterations. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: probabilistic-pca-6-answer
+#| echo: true
+ppca_ml <- function(X, M) {
+  e <- eigen(crossprod(scale(X, scale = FALSE)) / nrow(X))
+  sigma2 <- mean(tail(e$values, ncol(X) - M))
+  W <- e$vectors[, 1:M, drop = FALSE] %*%
+    diag(sqrt(e$values[1:M] - sigma2), M)
+  list(mu = colMeans(X), W = W, sigma2 = sigma2)
+}
+
+loglik <- function(fit, X) {
+  D <- ncol(X)
+  C <- tcrossprod(fit$W) + fit$sigma2 * diag(D)
+  X_c <- sweep(X, 2, fit$mu)
+  -nrow(X) / 2 * (D * log(2 * pi) + log(det(C))) -
+    sum((X_c %*% solve(C)) * X_c) / 2
+}
+
+ppca_em <- function(X, M, iterations) {
+  N <- nrow(X)
+  D <- ncol(X)
+  X_c <- scale(X, scale = FALSE)
+  W <- diag(1, D, M)
+  sigma2 <- 1
+  for (i in seq_len(iterations)) {
+    M_inv <- solve(crossprod(W) + sigma2 * diag(M))
+    Ez <- X_c %*% W %*% M_inv
+    Ezz <- N * sigma2 * M_inv + crossprod(Ez)
+    W <- crossprod(X_c, Ez) %*% solve(Ezz)
+    sigma2 <- (sum(X_c^2) - 2 * sum((Ez %*% t(W)) * X_c) +
+                 sum(diag(Ezz %*% crossprod(W)))) / (N * D)
+  }
+  list(mu = colMeans(X), W = W, sigma2 = sigma2)
+}
+
+tibble(iterations = c(0, 1, 2, 5, 10, 20, 50, 100)) |>
+  mutate(loglik = map_dbl(iterations,
+                          \(k) loglik(ppca_em(train, 3, k), train)))
+```
+
+###
+
+The log likelihood rises at every step, from -4332 at the start to -3171, the closed-form maximum, by 50 iterations, since no EM step can lower it. For the limit $\sigma^2 \to 0$, the book pictures the subspace as a rod tied to each point by a spring: the E step slides each spring's end along the rod to the point's nearest spot, and the M step frees the rod to settle where the springs pull least.
+
+### Exercise 7
+
+Keep the three functions. Replace the table with code that fits $M = 3$ to `train` by 100 iterations of `ppca_em()` and by `ppca_ml()`, and then shows two numbers: the largest absolute difference between the two $\mathbf{W}$ matrices, and the largest absolute difference between the two values of $\mathbf{W}\mathbf{W}^{\mathrm{T}}$. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: probabilistic-pca-7
+#| echo: false
+learnr2::question(
+  "Keep the three functions. Replace the table with code that fits M = 3 to train by 100 iterations of ppca_em() and by ppca_ml(), and then shows two numbers: the largest absolute difference between the two W matrices, and the largest absolute difference between the two values of W W^T. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: probabilistic-pca-7-answer
+#| echo: true
+ppca_ml <- function(X, M) {
+  e <- eigen(crossprod(scale(X, scale = FALSE)) / nrow(X))
+  sigma2 <- mean(tail(e$values, ncol(X) - M))
+  W <- e$vectors[, 1:M, drop = FALSE] %*%
+    diag(sqrt(e$values[1:M] - sigma2), M)
+  list(mu = colMeans(X), W = W, sigma2 = sigma2)
+}
+
+loglik <- function(fit, X) {
+  D <- ncol(X)
+  C <- tcrossprod(fit$W) + fit$sigma2 * diag(D)
+  X_c <- sweep(X, 2, fit$mu)
+  -nrow(X) / 2 * (D * log(2 * pi) + log(det(C))) -
+    sum((X_c %*% solve(C)) * X_c) / 2
+}
+
+ppca_em <- function(X, M, iterations) {
+  N <- nrow(X)
+  D <- ncol(X)
+  X_c <- scale(X, scale = FALSE)
+  W <- diag(1, D, M)
+  sigma2 <- 1
+  for (i in seq_len(iterations)) {
+    M_inv <- solve(crossprod(W) + sigma2 * diag(M))
+    Ez <- X_c %*% W %*% M_inv
+    Ezz <- N * sigma2 * M_inv + crossprod(Ez)
+    W <- crossprod(X_c, Ez) %*% solve(Ezz)
+    sigma2 <- (sum(X_c^2) - 2 * sum((Ez %*% t(W)) * X_c) +
+                 sum(diag(Ezz %*% crossprod(W)))) / (N * D)
+  }
+  list(mu = colMeans(X), W = W, sigma2 = sigma2)
+}
+
+em <- ppca_em(train, 3, 100)
+ml <- ppca_ml(train, 3)
+
+c(W = max(abs(em$W - ml$W)),
+  WWt = max(abs(tcrossprod(em$W) - tcrossprod(ml$W))))
+```
+
+###
+
+The two $\mathbf{W}$ matrices differ by as much as 3.41, yet $\mathbf{W}\mathbf{W}^{\mathrm{T}}$ agrees to within 0.00005, because $\mathbf{W}\mathbf{R}$ gives the same $\mathbf{C}$ for any rotation $\mathbf{R}$ (the book's (12.39)). The data cannot tell these $\mathbf{W}$s apart, a continuous version of the way a mixture model's components can swap labels.
+
+### Exercise 8
+
+Factor analysis keeps the same model but replaces the noise covariance $\sigma^2\mathbf{I}$ with a diagonal matrix $\boldsymbol{\Psi}$, which gives each variable its own noise variance (the book's (12.64)).
+
+Keep the three functions. Replace the comparison with code that fits a model with three factors to `train` with `factanal()` and makes a table that shows, for each of the 10 variables, its uniqueness and its noise variance: the uniqueness times the variable's variance. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: probabilistic-pca-8
+#| echo: false
+learnr2::question(
+  "Factor analysis keeps the same model but replaces the noise covariance sigma^2 I with a diagonal matrix Psi, which gives each variable its own noise variance (the book's (12.64)). Keep the three functions. Replace the comparison with code that fits a model with three factors to train with factanal() and makes a table that shows, for each of the 10 variables, its uniqueness and its noise variance: the uniqueness times the variable's variance. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: probabilistic-pca-8-answer
+#| echo: true
+ppca_ml <- function(X, M) {
+  e <- eigen(crossprod(scale(X, scale = FALSE)) / nrow(X))
+  sigma2 <- mean(tail(e$values, ncol(X) - M))
+  W <- e$vectors[, 1:M, drop = FALSE] %*%
+    diag(sqrt(e$values[1:M] - sigma2), M)
+  list(mu = colMeans(X), W = W, sigma2 = sigma2)
+}
+
+loglik <- function(fit, X) {
+  D <- ncol(X)
+  C <- tcrossprod(fit$W) + fit$sigma2 * diag(D)
+  X_c <- sweep(X, 2, fit$mu)
+  -nrow(X) / 2 * (D * log(2 * pi) + log(det(C))) -
+    sum((X_c %*% solve(C)) * X_c) / 2
+}
+
+ppca_em <- function(X, M, iterations) {
+  N <- nrow(X)
+  D <- ncol(X)
+  X_c <- scale(X, scale = FALSE)
+  W <- diag(1, D, M)
+  sigma2 <- 1
+  for (i in seq_len(iterations)) {
+    M_inv <- solve(crossprod(W) + sigma2 * diag(M))
+    Ez <- X_c %*% W %*% M_inv
+    Ezz <- N * sigma2 * M_inv + crossprod(Ez)
+    W <- crossprod(X_c, Ez) %*% solve(Ezz)
+    sigma2 <- (sum(X_c^2) - 2 * sum((Ez %*% t(W)) * X_c) +
+                 sum(diag(Ezz %*% crossprod(W)))) / (N * D)
+  }
+  list(mu = colMeans(X), W = W, sigma2 = sigma2)
+}
+
+fa <- factanal(train, factors = 3)
+
+tibble(variable = 1:10, uniqueness = fa$uniquenesses) |>
+  mutate(noise_variance = uniqueness * apply(train, 2, var))
+```
+
+###
+
+`factanal()` works with the correlation matrix, so each *uniqueness*, from 0.0715 to 0.794, is a share of its variable's variance, while the noise variances, from 0.234 to 0.386, scatter around probabilistic PCA's single 0.269 because the true noise is the same for every variable. Factor analysis has no closed-form solution, so `factanal()` maximizes the likelihood numerically, and the columns of $\mathbf{W}$ are called *factor loadings*.
+
+### Exercise 9
+
+Keep `ppca_ml()` and `loglik()`, and delete `ppca_em()`. Replace the rest with a table that shows, for each `M` from 1 to 9, the log likelihood of `train` and of `valid` under the model fitted to `train`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: probabilistic-pca-9
+#| echo: false
+learnr2::question(
+  "Keep ppca_ml() and loglik(), and delete ppca_em(). Replace the rest with a table that shows, for each M from 1 to 9, the log likelihood of train and of valid under the model fitted to train. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: probabilistic-pca-9-answer
+#| echo: true
+ppca_ml <- function(X, M) {
+  e <- eigen(crossprod(scale(X, scale = FALSE)) / nrow(X))
+  sigma2 <- mean(tail(e$values, ncol(X) - M))
+  W <- e$vectors[, 1:M, drop = FALSE] %*%
+    diag(sqrt(e$values[1:M] - sigma2), M)
+  list(mu = colMeans(X), W = W, sigma2 = sigma2)
+}
+
+loglik <- function(fit, X) {
+  D <- ncol(X)
+  C <- tcrossprod(fit$W) + fit$sigma2 * diag(D)
+  X_c <- sweep(X, 2, fit$mu)
+  -nrow(X) / 2 * (D * log(2 * pi) + log(det(C))) -
+    sum((X_c %*% solve(C)) * X_c) / 2
+}
+
+tibble(M = 1:9) |>
+  mutate(fit = map(M, \(M) ppca_ml(train, M)),
+         train = map_dbl(fit, \(fit) loglik(fit, train)),
+         valid = map_dbl(fit, \(fit) loglik(fit, valid))) |>
+  select(-fit)
+```
+
+###
+
+The log likelihood of `train` rises with every component, from -3538 to -3161, but that of `valid` peaks at $M = 3$, at -3077, and slips after it. Each component adds parameters, since $\mathbf{C}$ has $DM + 1 - M(M - 1)/2$ of them (the book's (12.51)), 28 at $M = 3$ against 55 for an unrestricted covariance matrix in 10 dimensions.
+
+### Exercise 10
+
+Keep both functions. Add a function, `recon_error()`, that takes a fit and a data matrix and returns $J$, the mean squared distance between each centred point and its projection onto the subspace spanned by the columns of the fit's $\mathbf{W}$. Replace the table with one that shows, for each `M` from 1 to 9, the log likelihood of `valid` and its reconstruction error, both under the model fitted to `train`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: probabilistic-pca-10
+#| echo: false
+learnr2::question(
+  "Keep both functions. Add a function, recon_error(), that takes a fit and a data matrix and returns J, the mean squared distance between each centred point and its projection onto the subspace spanned by the columns of the fit's W. Replace the table with one that shows, for each M from 1 to 9, the log likelihood of valid and its reconstruction error, both under the model fitted to train. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: probabilistic-pca-10-answer
+#| echo: true
+ppca_ml <- function(X, M) {
+  e <- eigen(crossprod(scale(X, scale = FALSE)) / nrow(X))
+  sigma2 <- mean(tail(e$values, ncol(X) - M))
+  W <- e$vectors[, 1:M, drop = FALSE] %*%
+    diag(sqrt(e$values[1:M] - sigma2), M)
+  list(mu = colMeans(X), W = W, sigma2 = sigma2)
+}
+
+loglik <- function(fit, X) {
+  D <- ncol(X)
+  C <- tcrossprod(fit$W) + fit$sigma2 * diag(D)
+  X_c <- sweep(X, 2, fit$mu)
+  -nrow(X) / 2 * (D * log(2 * pi) + log(det(C))) -
+    sum((X_c %*% solve(C)) * X_c) / 2
+}
+
+recon_error <- function(fit, X) {
+  X_c <- sweep(X, 2, fit$mu)
+  P <- fit$W %*% solve(crossprod(fit$W), t(fit$W))
+  mean(rowSums((X_c - X_c %*% P)^2))
+}
+
+tibble(M = 1:9) |>
+  mutate(fit = map(M, \(M) ppca_ml(train, M)),
+         loglik = map_dbl(fit, \(fit) loglik(fit, valid)),
+         recon_error = map_dbl(fit, \(fit) recon_error(fit, valid))) |>
+  select(-fit)
+```
+
+###
+
+The reconstruction error of `valid` falls at every $M$, from 1.79 at $M = 3$ to 0.244 at $M = 9$, and would reach zero at $M = 10$, so it can never say when to stop. Plain PCA gives a small error to any point near its subspace, however far that point lies from the data, while probabilistic PCA is a density and gives such a point a low likelihood.
+
+### Exercise 11
+
+Keep the three functions. Replace the table with code that makes `results`, a long table with one row for each `M` from 1 to 9 and each of the two measures, and columns `M`, `measure`, and `value`. Print `results`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: probabilistic-pca-11
+#| echo: false
+learnr2::question(
+  "Keep the three functions. Replace the table with code that makes results, a long table with one row for each M from 1 to 9 and each of the two measures, and columns M, measure, and value. Print results. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: probabilistic-pca-11-answer
+#| echo: true
+ppca_ml <- function(X, M) {
+  e <- eigen(crossprod(scale(X, scale = FALSE)) / nrow(X))
+  sigma2 <- mean(tail(e$values, ncol(X) - M))
+  W <- e$vectors[, 1:M, drop = FALSE] %*%
+    diag(sqrt(e$values[1:M] - sigma2), M)
+  list(mu = colMeans(X), W = W, sigma2 = sigma2)
+}
+
+loglik <- function(fit, X) {
+  D <- ncol(X)
+  C <- tcrossprod(fit$W) + fit$sigma2 * diag(D)
+  X_c <- sweep(X, 2, fit$mu)
+  -nrow(X) / 2 * (D * log(2 * pi) + log(det(C))) -
+    sum((X_c %*% solve(C)) * X_c) / 2
+}
+
+recon_error <- function(fit, X) {
+  X_c <- sweep(X, 2, fit$mu)
+  P <- fit$W %*% solve(crossprod(fit$W), t(fit$W))
+  mean(rowSums((X_c - X_c %*% P)^2))
+}
+
+results <- tibble(M = 1:9) |>
+  mutate(fit = map(M, \(M) ppca_ml(train, M)),
+         loglik = map_dbl(fit, \(fit) loglik(fit, valid)),
+         recon_error = map_dbl(fit, \(fit) recon_error(fit, valid))) |>
+  select(-fit) |>
+  pivot_longer(-M, names_to = "measure", values_to = "value")
+
+results
+```
+
+###
+
+`results` has 18 rows, two for each $M$, so that a plot can draw each measure in its own panel. The book's Bayesian PCA chooses $M$ without a validation set, giving each column of $\mathbf{W}$ its own prior precision and letting the data drive the precisions of surplus columns to infinity, which switches those columns off (the book's (12.60)).
+
+### Exercise 12
+
+Below the code that makes `results`, replace the line that prints it with a plot of `value` against `M`, with points joined by a line, and one panel for each measure, stacked in a single column, each with its own y-axis. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: probabilistic-pca-12
+#| echo: false
+learnr2::question(
+  "Below the code that makes results, replace the line that prints it with a plot of value against M, with points joined by a line, and one panel for each measure, stacked in a single column, each with its own y-axis. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: probabilistic-pca-12-answer
+#| echo: true
+#| fig-alt: "Line charts against the number of components M from 1 to 9, in two stacked panels with their own y-axes. The top panel, loglik, rises steeply up to M = 3 and is flat after it, while the bottom panel, recon_error, falls at every M."
+ppca_ml <- function(X, M) {
+  e <- eigen(crossprod(scale(X, scale = FALSE)) / nrow(X))
+  sigma2 <- mean(tail(e$values, ncol(X) - M))
+  W <- e$vectors[, 1:M, drop = FALSE] %*%
+    diag(sqrt(e$values[1:M] - sigma2), M)
+  list(mu = colMeans(X), W = W, sigma2 = sigma2)
+}
+
+loglik <- function(fit, X) {
+  D <- ncol(X)
+  C <- tcrossprod(fit$W) + fit$sigma2 * diag(D)
+  X_c <- sweep(X, 2, fit$mu)
+  -nrow(X) / 2 * (D * log(2 * pi) + log(det(C))) -
+    sum((X_c %*% solve(C)) * X_c) / 2
+}
+
+recon_error <- function(fit, X) {
+  X_c <- sweep(X, 2, fit$mu)
+  P <- fit$W %*% solve(crossprod(fit$W), t(fit$W))
+  mean(rowSums((X_c - X_c %*% P)^2))
+}
+
+results <- tibble(M = 1:9) |>
+  mutate(fit = map(M, \(M) ppca_ml(train, M)),
+         loglik = map_dbl(fit, \(fit) loglik(fit, valid)),
+         recon_error = map_dbl(fit, \(fit) recon_error(fit, valid))) |>
+  select(-fit) |>
+  pivot_longer(-M, names_to = "measure", values_to = "value")
+
+results |>
+  ggplot(aes(x = M, y = value)) +
+  geom_line() +
+  geom_point() +
+  facet_wrap(~ measure, ncol = 1, scales = "free_y")
+```
+
+###
+
+Both measures bend at $M = 3$. After it, the reconstruction error keeps falling by roughly 0.25 per component, because each new direction captures one more direction's worth of noise, while the log likelihood stays flat.
+
+### Exercise 13
+
+Improve the plot. Name each panel in words, mark the true dimension, $M = 3$, with a dashed vertical line, and show every `M` on the x-axis. Give it a minimal theme. Add a title, an x-axis label, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: probabilistic-pca-13
+#| echo: false
+learnr2::question(
+  "Improve the plot. Name each panel in words, mark the true dimension, M = 3, with a dashed vertical line, and show every M on the x-axis. Give it a minimal theme. Add a title, an x-axis label, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: probabilistic-pca-13-answer
+#| echo: true
+#| fig-alt: "Line charts of the validation log likelihood and the validation reconstruction error against the number of components M from 1 to 9, in two stacked panels, with a dashed line at M = 3. Reconstruction error falls with every added component, but the held-out log likelihood stops rising at M = 3, the true dimension."
+ppca_ml <- function(X, M) {
+  e <- eigen(crossprod(scale(X, scale = FALSE)) / nrow(X))
+  sigma2 <- mean(tail(e$values, ncol(X) - M))
+  W <- e$vectors[, 1:M, drop = FALSE] %*%
+    diag(sqrt(e$values[1:M] - sigma2), M)
+  list(mu = colMeans(X), W = W, sigma2 = sigma2)
+}
+
+loglik <- function(fit, X) {
+  D <- ncol(X)
+  C <- tcrossprod(fit$W) + fit$sigma2 * diag(D)
+  X_c <- sweep(X, 2, fit$mu)
+  -nrow(X) / 2 * (D * log(2 * pi) + log(det(C))) -
+    sum((X_c %*% solve(C)) * X_c) / 2
+}
+
+recon_error <- function(fit, X) {
+  X_c <- sweep(X, 2, fit$mu)
+  P <- fit$W %*% solve(crossprod(fit$W), t(fit$W))
+  mean(rowSums((X_c - X_c %*% P)^2))
+}
+
+results <- tibble(M = 1:9) |>
+  mutate(fit = map(M, \(M) ppca_ml(train, M)),
+         loglik = map_dbl(fit, \(fit) loglik(fit, valid)),
+         recon_error = map_dbl(fit, \(fit) recon_error(fit, valid))) |>
+  select(-fit) |>
+  pivot_longer(-M, names_to = "measure", values_to = "value")
+
+results |>
+  ggplot(aes(x = M, y = value)) +
+  geom_vline(xintercept = 3, linetype = "dashed") +
+  geom_line() +
+  geom_point() +
+  facet_wrap(~ measure, ncol = 1, scales = "free_y",
+             labeller = as_labeller(c(
+               loglik = "Validation log likelihood",
+               recon_error = "Validation reconstruction error"
+             ))) +
+  scale_x_continuous(breaks = 1:9) +
+  theme_minimal() +
+  labs(
+    title = "Held-Out Fit of Probabilistic PCA by Number of Components",
+    subtitle = "Reconstruction error falls with every added component, but the held-out\nlog likelihood stops rising at M = 3, the true dimension (dashed line)",
+    x = "Number of components M",
+    y = NULL,
+    caption = "Source: simulated from probabilistic PCA with M = 3, seed 1"
+  )
+```
+
+###
+
+Because probabilistic PCA is a density, it can serve as a part of larger models. A mixture of probabilistic PCA models, fitted by EM with both discrete and continuous latent variables, follows a curved surface with a set of flat pieces, and replacing each piece's isotropic noise with a diagonal one gives a mixture of factor analysers.
+
+## Summary
+
+This tutorial covered Chapter 12: Continuous Latent Variables from [*Pattern Recognition and Machine Learning*](https://www.microsoft.com/en-us/research/people/cmbishop/prml-book/) by Christopher M. Bishop. You coded principal component analysis from the eigenvectors of a covariance matrix, used it to compress lawyers' ratings of 43 judges, and then fitted probabilistic PCA, first in closed form and then by EM, compared it with factor analysis, and let its likelihood choose how many components the data need.
+
+For the many uses of PCA, read [*Principal Component Analysis*](https://doi.org/10.1007/b98835) by Ian Jolliffe, which the chapter cites as its general reference. For the probabilistic model and its closed-form solution, read ["Probabilistic Principal Component Analysis"](https://doi.org/10.1111/1467-9868.00196) by Michael Tipping and Christopher Bishop, in the *Journal of the Royal Statistical Society, Series B*.
+
+### Exercise 1
+
+Render one last time. Your page should show your two plots. Commit and push.
+
+Open your repo on GitHub, click `analysis.qmd`, and paste the URL of that page below.
+
+```{r}
+#| label: summary-1
+#| echo: false
+learnr2::question(
+  "Render one last time. Your page should show your two plots. Commit and push. Open your repo on GitHub, click analysis.qmd, and paste the URL of that page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://github.com/your-github-username/continuous-latent-variables/blob/main/analysis.qmd
+```
+
+###
+
+*Kernel PCA* swaps every inner product $\mathbf{x}_n^{\mathrm{T}}\mathbf{x}_m$ for a kernel $k(\mathbf{x}_n, \mathbf{x}_m)$ and so finds nonlinear components by eigendecomposing the centred $N \times N$ Gram matrix rather than the $D \times D$ covariance matrix (the book's (12.85)). It can find more than $D$ components, but a point projected in feature space usually has no exact pre-image in data space, so it cannot reconstruct data as linear PCA does.
+
+### Exercise 2
+
+Publish your analysis to GitHub Pages. In a bash Terminal, run:
+
+```bash
+quarto publish gh-pages analysis.qmd
+```
+
+Paste the URL of your published page below.
+
+```{r}
+#| label: summary-2
+#| echo: false
+learnr2::question(
+  "Publish your analysis to GitHub Pages. In a bash Terminal, run: quarto publish gh-pages analysis.qmd. Paste the URL of your published page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://your-github-username.github.io/continuous-latent-variables/
+```
+
+###
+
+A Gaussian latent variable can be rotated without changing the likelihood, so recovering the actual sources, such as two voices mixed by two microphones, needs non-Gaussian latent variables, which is *independent component analysis*. A neural network trained to reproduce its inputs through a narrow hidden layer just finds the principal subspace again, even with sigmoid units, and only extra nonlinear layers let it learn a curved surface.
+
+## Your Answers
+
+```{r}
+#| label: your-answers-1
+#| echo: false
+learnr2::question(
+  "How many minutes, approximately, did it take you to complete this
+  tutorial? For example, an hour and a half would be 90 minutes.",
+  type = "reflection_editable",
+  validate = "integer"
+)
+```
+
+```{r}
+#| label: your-answers-2
+#| echo: false
+learnr2::download_answers_button(filename_prefix = "continuous-latent-variables")
+```

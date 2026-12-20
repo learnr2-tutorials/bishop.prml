@@ -193,6 +193,12 @@ tutorial's findings when it is pushed.
   raw, 1.71 for the best moving average, 1.53 Kalman filter, 1.15 smoother. Nile:
   an ML fit by `optim()` matches `StructTS()`; the level falls from about 1,100 to
   about 850 around 1899, and the smoother turns down years before the filter.
+- **Chapter 12.** `USJudgeRatings`: the eleven ratings correlate at 0.74 to
+  0.99, the first component carries 84.8% of the variance and the second is almost
+  pure `CONT`; reconstruction error equals the sum of the eigenvalues left out.
+  Simulated PPCA data (M = 3): EM matches the closed form in WWᵀ though not in W;
+  validation reconstruction error falls with every M while validation likelihood
+  peaks at M = 3.
 
 ## Departures from the guide
 
