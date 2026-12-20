@@ -1,0 +1,1489 @@
+---
+title: "Neural Networks"
+subtitle: "Forward propagation, backpropagation, gradient descent, local minima, weight decay, and early stopping."
+format: live-html
+engine: knitr
+toc: true
+toc-depth: 2
+learnr2:
+  ordering: 5
+---
+
+{{< include _extensions/r-wasm/live/_knitr.qmd >}}
+
+```{r}
+#| label: setup
+#| include: false
+library(tidyverse)
+library(nnet)
+knitr::opts_chunk$set(out.width = "90%")
+```
+
+## Student Information
+
+```{r}
+#| label: student-information-1
+#| echo: false
+learnr2::student_info()
+```
+
+## Introduction
+
+This tutorial covers Chapter 5: Neural Networks from [*Pattern Recognition and Machine Learning*](https://www.microsoft.com/en-us/research/people/cmbishop/prml-book/) by Christopher M. Bishop. You will write a two-layer network with three tanh hidden units in plain R, compute its gradient by backpropagation and check it with finite differences, train it by gradient descent and by a quasi-Newton method, and then use the **[nnet](https://cran.r-project.org/package=nnet)** package to see how local minima, weight decay, and early stopping shape a network fitted to ten noisy points.
+
+### Exercise 1
+
+You should be doing this tutorial in a repo named `neural-networks`. If you are not, create one and then connect to it.
+
+Create a new file, `analysis.qmd`, with the title `"Neural Networks"` and your name as the author. In a bash Terminal, render it:
+
+```bash
+quarto render analysis.qmd
+```
+
+Open `analysis.html` with Live Server (right-click it in the Explorer → **Open with Live Server**) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to "Render" when we want you to take these steps.
+
+Create a `.gitignore` with `analysis_files` followed by a blank line. Commit and push. Use AI however you like.
+
+If `show_file()` fails, it is probably because you have not yet loaded `library(learnr2)` in the R Terminal.
+
+In the R Terminal, run `show_file(".gitignore")`. CP/CR.
+
+```{r}
+#| label: introduction-1
+#| echo: false
+learnr2::question(
+  "You should be doing this tutorial in a repo named neural-networks. If you are not, create one and then connect to it. Create a new file, analysis.qmd, with the title \"Neural Networks\" and your name as the author. In a bash Terminal, render it: quarto render analysis.qmd Open analysis.html with Live Server (right-click it in the Explorer → Open with Live Server) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to \"Render\" when we want you to take these steps. Create a .gitignore with analysis_files followed by a blank line. Commit and push. Use AI however you like. If show_file() fails, it is probably because you have not yet loaded library(learnr2) in the R Terminal. In the R Terminal, run show_file(\".gitignore\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_files
+```
+
+###
+
+The linear models of the book's Chapters 3 and 4 combine basis functions that are fixed before training begins, and the curse of dimensionality limits how far that approach can go. A neural network fixes only the number of basis functions and learns their shapes from the data, at the price of an error function that is no longer convex in its parameters.
+
+### Exercise 2
+
+Add a chunk to `analysis.qmd` that loads the **[tidyverse](https://www.tidyverse.org/)** and **nnet**, with `#| message: false` so the startup messages stay out of the rendered page. Add `execute: echo: false` to the YAML header. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: introduction-2
+#| echo: false
+learnr2::question(
+  "Add a chunk to analysis.qmd that loads the tidyverse and nnet, with #| message: false so the startup messages stay out of the rendered page. Add execute: echo: false to the YAML header. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+library(tidyverse)
+library(nnet)
+```
+
+###
+
+**nnet** fits networks with one layer of hidden units, and it comes with every installation of R as a recommended package, written by W. N. Venables and B. D. Ripley. For deeper networks, R users turn to **[torch](https://torch.mlverse.org/)**, which trains them with the same backpropagation you are about to write by hand.
+
+## Network training
+
+A two-layer network passes each input through a layer of hidden units and then combines their outputs. You will build one with three tanh hidden units in plain R, check its gradient, train it two ways, and see how the hidden units share the work of fitting a curve.
+
+### Exercise 1
+
+Add a chunk that sets the seed to 1 and makes `train`, a tibble of 50 points with two columns: `x`, drawn uniformly between -1 and 1, and `t`, equal to $|x|$. Print `train`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: network-training-1
+#| echo: false
+learnr2::question(
+  "Add a chunk that sets the seed to 1 and makes train, a tibble of 50 points with two columns: x, drawn uniformly between -1 and 1, and t, equal to |x|. Print train. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: network-training-1-answer
+#| echo: true
+set.seed(1)
+train <- tibble(x = runif(50, -1, 1), t = abs(x))
+
+train
+```
+
+###
+
+The book's Figure 5.3 fits a network with three tanh hidden units to 50 points like these, drawn without noise from each of four functions: $x^2$, $\sin(x)$, $|x|$, and a step. Networks with enough hidden units can match any continuous function on a bounded range as closely as you like, which is why they are called *universal approximators*.
+
+### Exercise 2
+
+The network computes, for each hidden unit $j$, an activation $a_j = \sum_{i=0}^{D} w^{(1)}_{ji} x_i$ and an output $z_j = \tanh(a_j)$, and then the network output $y = \sum_{j=0}^{M} w^{(2)}_{j} z_j$ (the book's (5.62) to (5.64)). The extra input $x_0 = 1$ and hidden output $z_0 = 1$ carry the biases. Here $D = 1$ and $M = 3$, so the network has 10 weights.
+
+Add a new chunk with a function, `forward()`, that takes a vector `w` of the 10 weights and a vector of inputs `x`, and returns a list with two elements: `z`, a matrix of the hidden-unit outputs with one column per unit, and `y`, the network outputs. Take the first six weights in pairs, the bias and the input weight of each hidden unit in turn, and the last four as the output bias and the three output weights. Below the function, set the seed to 1, draw starting weights `w0` from a Gaussian with mean 0 and standard deviation 0.5, and print `train` with a new column, `y`, holding the network's outputs. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: network-training-2
+#| echo: false
+learnr2::question(
+  "The network computes, for each hidden unit j, an activation a_j = sum over i from 0 to D of w1_ji x_i and an output z_j = tanh(a_j), and then the network output y = sum over j from 0 to M of w2_j z_j (the book's (5.62) to (5.64)). The extra input x_0 = 1 and hidden output z_0 = 1 carry the biases. Here D = 1 and M = 3, so the network has 10 weights. Add a new chunk with a function, forward(), that takes a vector w of the 10 weights and a vector of inputs x, and returns a list with two elements: z, a matrix of the hidden-unit outputs with one column per unit, and y, the network outputs. Take the first six weights in pairs, the bias and the input weight of each hidden unit in turn, and the last four as the output bias and the three output weights. Below the function, set the seed to 1, draw starting weights w0 from a Gaussian with mean 0 and standard deviation 0.5, and print train with a new column, y, holding the network's outputs. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: network-training-2-answer
+#| echo: true
+forward <- function(w, x) {
+  z <- tanh(cbind(1, x) %*% matrix(w[1:6], nrow = 2))
+  list(z = z, y = drop(cbind(1, z) %*% w[7:10]))
+}
+
+set.seed(1)
+w0 <- rnorm(10, sd = 0.5)
+
+train |>
+  mutate(y = forward(w0, x)$y)
+```
+
+###
+
+Each hidden unit is a basis function like those of the book's Chapters 3 and 4, except that the weights feeding it are learned along with the output weights. With small starting weights every unit works in the nearly straight middle of tanh, so `y` climbs almost linearly, from -0.200 at $x = -0.876$ to 0.272 at $x = 0.889$.
+
+### Exercise 3
+
+The sum-of-squares error is $E(\mathbf{w}) = \frac{1}{2}\sum_{n=1}^{N} \{y(x_n, \mathbf{w}) - t_n\}^2$ (the book's (5.14)).
+
+Keep `forward()`. Add a function, `error()`, that takes weights and a tibble with columns `x` and `t` and returns $E(\mathbf{w})$. Replace the printed table with the error of `w0` on `train`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: network-training-3
+#| echo: false
+learnr2::question(
+  "The sum-of-squares error is E(w) = 1/2 times the sum over n of (y(x_n, w) - t_n)^2 (the book's (5.14)). Keep forward(). Add a function, error(), that takes weights and a tibble with columns x and t and returns E(w). Replace the printed table with the error of w0 on train. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: network-training-3-answer
+#| echo: true
+forward <- function(w, x) {
+  z <- tanh(cbind(1, x) %*% matrix(w[1:6], nrow = 2))
+  list(z = z, y = drop(cbind(1, z) %*% w[7:10]))
+}
+
+error <- function(w, data) {
+  sum((forward(w, data$x)$y - data$t)^2) / 2
+}
+
+set.seed(1)
+w0 <- rnorm(10, sd = 0.5)
+
+error(w0, train)
+```
+
+###
+
+The starting weights give an error of 7.03. Minimizing a sum of squares is maximum likelihood when each target is Gaussian around the network's output (the book's (5.12)), and other targets call for other pairings: a logistic sigmoid output with a cross-entropy error for two classes, and a softmax output for several.
+
+### Exercise 4
+
+Because $\tanh(-a) = -\tanh(a)$, flipping the sign of every weight into a hidden unit and of its weight out leaves the network's output unchanged (the book's Section 5.1.1). So does swapping two hidden units, along with all of their weights.
+
+Keep both functions. Replace the error of `w0` with a named vector of three errors on `train`: for `w0`, for `w0` with the signs of hidden unit 1's bias, input weight, and output weight flipped, and for `w0` with hidden units 1 and 2 swapped. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: network-training-4
+#| echo: false
+learnr2::question(
+  "Because tanh(-a) = -tanh(a), flipping the sign of every weight into a hidden unit and of its weight out leaves the network's output unchanged (the book's Section 5.1.1). So does swapping two hidden units, along with all of their weights. Keep both functions. Replace the error of w0 with a named vector of three errors on train: for w0, for w0 with the signs of hidden unit 1's bias, input weight, and output weight flipped, and for w0 with hidden units 1 and 2 swapped. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: network-training-4-answer
+#| echo: true
+forward <- function(w, x) {
+  z <- tanh(cbind(1, x) %*% matrix(w[1:6], nrow = 2))
+  list(z = z, y = drop(cbind(1, z) %*% w[7:10]))
+}
+
+error <- function(w, data) {
+  sum((forward(w, data$x)$y - data$t)^2) / 2
+}
+
+set.seed(1)
+w0 <- rnorm(10, sd = 0.5)
+
+c(original = error(w0, train),
+  flipped = error(replace(w0, c(1, 2, 8), -w0[c(1, 2, 8)]), train),
+  swapped = error(w0[c(3, 4, 1, 2, 5, 6, 7, 9, 8, 10)], train))
+```
+
+###
+
+All three errors are 7.031701. A network with $M$ tanh hidden units has $M!\,2^M$ weight vectors that compute exactly the same function, 48 for our three, so every minimum of the error comes with 47 identical twins elsewhere in weight space.
+
+### Exercise 5
+
+Backpropagation finds every derivative of $E$ in one pass forward and one pass back. The forward pass computes each $z_j$ and $y$. The backward pass computes the output error $\delta = y - t$ and then each hidden unit's error, $\delta_j = (1 - z_j^2)\, w^{(2)}_{j} \delta$ (the book's (5.65) and (5.66)). The derivative for a weight is the $\delta$ at the unit it feeds times the $x$ or $z$ that it multiplies, summed over the data points (5.67).
+
+Keep both functions. Add a function, `gradient()`, that takes weights and a tibble and returns the 10 derivatives of $E$, in the same order as the weights, found by backpropagation. Replace the three errors with the gradient at `w0`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: network-training-5
+#| echo: false
+learnr2::question(
+  "Backpropagation finds every derivative of E in one pass forward and one pass back. The forward pass computes each z_j and y. The backward pass computes the output error delta = y - t and then each hidden unit's error, delta_j = (1 - z_j^2) w2_j delta (the book's (5.65) and (5.66)). The derivative for a weight is the delta at the unit it feeds times the x or z that it multiplies, summed over the data points (5.67). Keep both functions. Add a function, gradient(), that takes weights and a tibble and returns the 10 derivatives of E, in the same order as the weights, found by backpropagation. Replace the three errors with the gradient at w0. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: network-training-5-answer
+#| echo: true
+forward <- function(w, x) {
+  z <- tanh(cbind(1, x) %*% matrix(w[1:6], nrow = 2))
+  list(z = z, y = drop(cbind(1, z) %*% w[7:10]))
+}
+
+error <- function(w, data) {
+  sum((forward(w, data$x)$y - data$t)^2) / 2
+}
+
+gradient <- function(w, data) {
+  f <- forward(w, data$x)
+  delta_k <- f$y - data$t
+  delta_j <- (1 - f$z^2) * outer(delta_k, w[8:10])
+  c(t(cbind(1, data$x)) %*% delta_j, t(cbind(1, f$z)) %*% delta_k)
+}
+
+set.seed(1)
+w0 <- rnorm(10, sd = 0.5)
+
+gradient(w0, train)
+```
+
+###
+
+The largest derivative, -22.1, belongs to weight 7, the output bias: the network's outputs start too low, so raising all of them at once cuts the error fastest. Backpropagation costs about as much as a forward pass, a number of steps proportional to the number of weights $W$, and that efficiency is what makes training large networks practical.
+
+### Exercise 6
+
+Central differences estimate each derivative from two evaluations of the error, $\partial E / \partial w_i \approx \{E(w_i + \epsilon) - E(w_i - \epsilon)\} / 2\epsilon$ (the book's (5.69)).
+
+Keep the three functions. Replace the gradient with a table that has one row per weight and three columns: the derivative from backpropagation, the central difference with $\epsilon = 10^{-6}$, and the difference between them. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: network-training-6
+#| echo: false
+learnr2::question(
+  "Central differences estimate each derivative from two evaluations of the error, dE/dw_i approximately equals (E(w_i + epsilon) - E(w_i - epsilon)) / (2 epsilon) (the book's (5.69)). Keep the three functions. Replace the gradient with a table that has one row per weight and three columns: the derivative from backpropagation, the central difference with epsilon = 10^-6, and the difference between them. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: network-training-6-answer
+#| echo: true
+forward <- function(w, x) {
+  z <- tanh(cbind(1, x) %*% matrix(w[1:6], nrow = 2))
+  list(z = z, y = drop(cbind(1, z) %*% w[7:10]))
+}
+
+error <- function(w, data) {
+  sum((forward(w, data$x)$y - data$t)^2) / 2
+}
+
+gradient <- function(w, data) {
+  f <- forward(w, data$x)
+  delta_k <- f$y - data$t
+  delta_j <- (1 - f$z^2) * outer(delta_k, w[8:10])
+  c(t(cbind(1, data$x)) %*% delta_j, t(cbind(1, f$z)) %*% delta_k)
+}
+
+set.seed(1)
+w0 <- rnorm(10, sd = 0.5)
+
+eps <- 1e-6
+tibble(weight = 1:10,
+       backprop = gradient(w0, train),
+       central = map_dbl(weight, \(i) {
+         e <- replace(numeric(10), i, eps)
+         (error(w0 + e, train) - error(w0 - e, train)) / (2 * eps)
+       })) |>
+  mutate(difference = backprop - central)
+```
+
+###
+
+No difference is larger than $2 \times 10^{-9}$, so `gradient()` is right. Finite differences need two forward passes for each weight, so their cost grows with the square of $W$: far too slow for training, but the standard check on any code that computes derivatives by backpropagation.
+
+### Exercise 7
+
+Gradient descent takes repeated small steps downhill, $\mathbf{w}^{(\tau+1)} = \mathbf{w}^{(\tau)} - \eta \nabla E(\mathbf{w}^{(\tau)})$, where $\eta$ is the *learning rate* (the book's (5.41)).
+
+Keep the three functions. Add a function, `descend()`, that takes starting weights, a tibble, a learning rate `eta`, and a number of steps, runs gradient descent, and returns the error after each step. Replace the table with one that shows the error after steps 1, 10, 100, 1,000, and 2,000 of gradient descent from `w0` with $\eta = 0.01$. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: network-training-7
+#| echo: false
+learnr2::question(
+  "Gradient descent takes repeated small steps downhill, w(tau + 1) = w(tau) - eta times the gradient of E at w(tau), where eta is the learning rate (the book's (5.41)). Keep the three functions. Add a function, descend(), that takes starting weights, a tibble, a learning rate eta, and a number of steps, runs gradient descent, and returns the error after each step. Replace the table with one that shows the error after steps 1, 10, 100, 1,000, and 2,000 of gradient descent from w0 with eta = 0.01. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: network-training-7-answer
+#| echo: true
+forward <- function(w, x) {
+  z <- tanh(cbind(1, x) %*% matrix(w[1:6], nrow = 2))
+  list(z = z, y = drop(cbind(1, z) %*% w[7:10]))
+}
+
+error <- function(w, data) {
+  sum((forward(w, data$x)$y - data$t)^2) / 2
+}
+
+gradient <- function(w, data) {
+  f <- forward(w, data$x)
+  delta_k <- f$y - data$t
+  delta_j <- (1 - f$z^2) * outer(delta_k, w[8:10])
+  c(t(cbind(1, data$x)) %*% delta_j, t(cbind(1, f$z)) %*% delta_k)
+}
+
+descend <- function(w, data, eta, steps) {
+  errors <- numeric(steps)
+  for (i in seq_len(steps)) {
+    w <- w - eta * gradient(w, data)
+    errors[i] <- error(w, data)
+  }
+  errors
+}
+
+set.seed(1)
+w0 <- rnorm(10, sd = 0.5)
+
+tibble(step = 1:2000, error = descend(w0, train, 0.01, 2000)) |>
+  filter(step %in% c(1, 10, 100, 1000, 2000))
+```
+
+###
+
+The error drops from 7.03 to 1.67 in 100 steps, plunges to 0.0296 by step 1,000, and then barely moves, reaching 0.0278 at step 2,000. Each step here uses all 50 points, a *batch* method, while *stochastic* gradient descent updates the weights after each single point (the book's (5.43)).
+
+### Exercise 8
+
+Keep the four functions. Replace the table with one that shows, for $\eta$ = 0.005, 0.01, 0.02, and 0.04, the error after 2,000 steps of gradient descent from `w0`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: network-training-8
+#| echo: false
+learnr2::question(
+  "Keep the four functions. Replace the table with one that shows, for eta = 0.005, 0.01, 0.02, and 0.04, the error after 2,000 steps of gradient descent from w0. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: network-training-8-answer
+#| echo: true
+forward <- function(w, x) {
+  z <- tanh(cbind(1, x) %*% matrix(w[1:6], nrow = 2))
+  list(z = z, y = drop(cbind(1, z) %*% w[7:10]))
+}
+
+error <- function(w, data) {
+  sum((forward(w, data$x)$y - data$t)^2) / 2
+}
+
+gradient <- function(w, data) {
+  f <- forward(w, data$x)
+  delta_k <- f$y - data$t
+  delta_j <- (1 - f$z^2) * outer(delta_k, w[8:10])
+  c(t(cbind(1, data$x)) %*% delta_j, t(cbind(1, f$z)) %*% delta_k)
+}
+
+descend <- function(w, data, eta, steps) {
+  errors <- numeric(steps)
+  for (i in seq_len(steps)) {
+    w <- w - eta * gradient(w, data)
+    errors[i] <- error(w, data)
+  }
+  errors
+}
+
+set.seed(1)
+w0 <- rnorm(10, sd = 0.5)
+
+tibble(eta = c(0.005, 0.01, 0.02, 0.04)) |>
+  mutate(error = map_dbl(eta, \(eta) last(descend(w0, train, eta, 2000))))
+```
+
+###
+
+Doubling $\eta$ from 0.01 to 0.02 lowers the final error from 0.0278 to 0.0240, but doubling it again makes each step overshoot, until the weights overflow and the error is `NaN`. The book calls plain gradient descent a poor algorithm, and recommends conjugate gradients or quasi-Newton methods, which lower the error at every step.
+
+### Exercise 9
+
+Quasi-Newton methods, such as BFGS, use the change in the gradient from step to step to learn how the error surface curves.
+
+Keep the four functions. After making `w0`, minimize `error()` on `train`, starting from `w0`, with `optim()`'s BFGS method, using `gradient()` for the derivatives and allowing up to 1,000 iterations. Save the result as `bfgs`. Replace the table with one that compares gradient descent, 2,000 steps with $\eta = 0.01$, with BFGS: the final error of each, and the number of gradients each one computed. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: network-training-9
+#| echo: false
+learnr2::question(
+  "Quasi-Newton methods, such as BFGS, use the change in the gradient from step to step to learn how the error surface curves. Keep the four functions. After making w0, minimize error() on train, starting from w0, with optim()'s BFGS method, using gradient() for the derivatives and allowing up to 1,000 iterations. Save the result as bfgs. Replace the table with one that compares gradient descent, 2,000 steps with eta = 0.01, with BFGS: the final error of each, and the number of gradients each one computed. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: network-training-9-answer
+#| echo: true
+forward <- function(w, x) {
+  z <- tanh(cbind(1, x) %*% matrix(w[1:6], nrow = 2))
+  list(z = z, y = drop(cbind(1, z) %*% w[7:10]))
+}
+
+error <- function(w, data) {
+  sum((forward(w, data$x)$y - data$t)^2) / 2
+}
+
+gradient <- function(w, data) {
+  f <- forward(w, data$x)
+  delta_k <- f$y - data$t
+  delta_j <- (1 - f$z^2) * outer(delta_k, w[8:10])
+  c(t(cbind(1, data$x)) %*% delta_j, t(cbind(1, f$z)) %*% delta_k)
+}
+
+descend <- function(w, data, eta, steps) {
+  errors <- numeric(steps)
+  for (i in seq_len(steps)) {
+    w <- w - eta * gradient(w, data)
+    errors[i] <- error(w, data)
+  }
+  errors
+}
+
+set.seed(1)
+w0 <- rnorm(10, sd = 0.5)
+
+bfgs <- optim(w0, error, gradient, data = train, method = "BFGS",
+              control = list(maxit = 1000))
+
+tibble(method = c("gradient descent", "BFGS"),
+       error = c(last(descend(w0, train, 0.01, 2000)), bfgs$value),
+       gradients = c(2000, bfgs$counts[["gradient"]]))
+```
+
+###
+
+BFGS reaches an error of 0.00516 with 610 gradients, under a fifth of what gradient descent reaches with 2,000. Backpropagation only supplies the derivatives, and it works the same whichever method turns them into steps.
+
+### Exercise 10
+
+Keep the four functions and the code that makes `bfgs`. Replace the table with code that sets the seed to 1 and fits the same network, three hidden units and a linear output, to `train` with `nnet()`, allowing up to 5,000 iterations and hiding its progress messages. Then show a table of $E(\mathbf{w})$ for BFGS and for the `nnet()` fit. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: network-training-10
+#| echo: false
+learnr2::question(
+  "Keep the four functions and the code that makes bfgs. Replace the table with code that sets the seed to 1 and fits the same network, three hidden units and a linear output, to train with nnet(), allowing up to 5,000 iterations and hiding its progress messages. Then show a table of E(w) for BFGS and for the nnet() fit. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: network-training-10-answer
+#| echo: true
+forward <- function(w, x) {
+  z <- tanh(cbind(1, x) %*% matrix(w[1:6], nrow = 2))
+  list(z = z, y = drop(cbind(1, z) %*% w[7:10]))
+}
+
+error <- function(w, data) {
+  sum((forward(w, data$x)$y - data$t)^2) / 2
+}
+
+gradient <- function(w, data) {
+  f <- forward(w, data$x)
+  delta_k <- f$y - data$t
+  delta_j <- (1 - f$z^2) * outer(delta_k, w[8:10])
+  c(t(cbind(1, data$x)) %*% delta_j, t(cbind(1, f$z)) %*% delta_k)
+}
+
+descend <- function(w, data, eta, steps) {
+  errors <- numeric(steps)
+  for (i in seq_len(steps)) {
+    w <- w - eta * gradient(w, data)
+    errors[i] <- error(w, data)
+  }
+  errors
+}
+
+set.seed(1)
+w0 <- rnorm(10, sd = 0.5)
+
+bfgs <- optim(w0, error, gradient, data = train, method = "BFGS",
+              control = list(maxit = 1000))
+
+set.seed(1)
+fit <- nnet(t ~ x, data = train, size = 3, linout = TRUE, maxit = 5000,
+            trace = FALSE)
+
+tibble(method = c("BFGS", "nnet"),
+       error = c(bfgs$value, sum(residuals(fit)^2) / 2))
+```
+
+###
+
+**nnet** also trains by BFGS, but its fit stops at an error of 0.00998, about twice ours, because it starts from its own random weights, uniform between -0.7 and 0.7, and settles into a different minimum. Its hidden units are logistic sigmoids rather than tanh, which changes nothing that matters: since $\tanh(a) = 2\sigma(2a) - 1$, any tanh network can be rewritten as a sigmoid network with rescaled weights.
+
+### Exercise 11
+
+At a minimum, the gradient is zero and the Hessian, the matrix of second derivatives of $E$, is *positive definite*: all of its eigenvalues are positive (the book's Section 5.2.2).
+
+Keep the four functions and the code that makes `bfgs`. Replace the code that fits with **nnet** and the table with the eigenvalues of the Hessian of `error()` at the BFGS weights, found by taking finite differences of `gradient()`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: network-training-11
+#| echo: false
+learnr2::question(
+  "At a minimum, the gradient is zero and the Hessian, the matrix of second derivatives of E, is positive definite: all of its eigenvalues are positive (the book's Section 5.2.2). Keep the four functions and the code that makes bfgs. Replace the code that fits with nnet and the table with the eigenvalues of the Hessian of error() at the BFGS weights, found by taking finite differences of gradient(). Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: network-training-11-answer
+#| echo: true
+forward <- function(w, x) {
+  z <- tanh(cbind(1, x) %*% matrix(w[1:6], nrow = 2))
+  list(z = z, y = drop(cbind(1, z) %*% w[7:10]))
+}
+
+error <- function(w, data) {
+  sum((forward(w, data$x)$y - data$t)^2) / 2
+}
+
+gradient <- function(w, data) {
+  f <- forward(w, data$x)
+  delta_k <- f$y - data$t
+  delta_j <- (1 - f$z^2) * outer(delta_k, w[8:10])
+  c(t(cbind(1, data$x)) %*% delta_j, t(cbind(1, f$z)) %*% delta_k)
+}
+
+descend <- function(w, data, eta, steps) {
+  errors <- numeric(steps)
+  for (i in seq_len(steps)) {
+    w <- w - eta * gradient(w, data)
+    errors[i] <- error(w, data)
+  }
+  errors
+}
+
+set.seed(1)
+w0 <- rnorm(10, sd = 0.5)
+
+bfgs <- optim(w0, error, gradient, data = train, method = "BFGS",
+              control = list(maxit = 1000))
+
+optimHess(bfgs$par, error, gradient, data = train) |>
+  eigen() |>
+  pluck("values")
+```
+
+###
+
+All ten eigenvalues are positive, from 205 down to 0.000131, so BFGS stopped at a true minimum. Their ratio, about 1.6 million, describes a long and very narrow valley: a step small enough to be safe across the valley crawls along it, which is why gradient descent stalled.
+
+### Exercise 12
+
+Keep the four functions and the code that makes `bfgs`. Replace the eigenvalues with a plot of the network's output, with the BFGS weights, as a line over 201 values of $x$ from -1 to 1, with the points of `train` on top. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: network-training-12
+#| echo: false
+learnr2::question(
+  "Keep the four functions and the code that makes bfgs. Replace the eigenvalues with a plot of the network's output, with the BFGS weights, as a line over 201 values of x from -1 to 1, with the points of train on top. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: network-training-12-answer
+#| echo: true
+#| fig-alt: "Line chart of the trained network's output against x from -1 to 1, with the 50 training points on top. The line follows the V shape of |x| closely, but rounds off its corner, bottoming out a little above 0 near x = 0."
+forward <- function(w, x) {
+  z <- tanh(cbind(1, x) %*% matrix(w[1:6], nrow = 2))
+  list(z = z, y = drop(cbind(1, z) %*% w[7:10]))
+}
+
+error <- function(w, data) {
+  sum((forward(w, data$x)$y - data$t)^2) / 2
+}
+
+gradient <- function(w, data) {
+  f <- forward(w, data$x)
+  delta_k <- f$y - data$t
+  delta_j <- (1 - f$z^2) * outer(delta_k, w[8:10])
+  c(t(cbind(1, data$x)) %*% delta_j, t(cbind(1, f$z)) %*% delta_k)
+}
+
+descend <- function(w, data, eta, steps) {
+  errors <- numeric(steps)
+  for (i in seq_len(steps)) {
+    w <- w - eta * gradient(w, data)
+    errors[i] <- error(w, data)
+  }
+  errors
+}
+
+set.seed(1)
+w0 <- rnorm(10, sd = 0.5)
+
+bfgs <- optim(w0, error, gradient, data = train, method = "BFGS",
+              control = list(maxit = 1000))
+
+tibble(x = seq(-1, 1, length.out = 201)) |>
+  mutate(y = forward(bfgs$par, x)$y) |>
+  ggplot(aes(x = x, y = y)) +
+  geom_line() +
+  geom_point(aes(y = t), data = train)
+```
+
+###
+
+An error of 0.00516 over 50 points is an RMS error of 0.014, and the largest misses, about 0.04, sit at the bottom of the V. A sum of tanh curves is smooth everywhere, so the network can only round off the corner of $|x|$, bottoming out at 0.043 instead of 0.
+
+### Exercise 13
+
+Add the outputs of the three hidden units to the plot, as one colored line each, along with the network's output. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: network-training-13
+#| echo: false
+learnr2::question(
+  "Add the outputs of the three hidden units to the plot, as one colored line each, along with the network's output. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: network-training-13-answer
+#| echo: true
+#| fig-alt: "Line chart of the network's output and its three hidden units' outputs against x from -1 to 1, one colored line each, with the training points. Hidden unit 1 falls gently across the whole range, hidden unit 2 jumps from -1 to 1 just right of 0, hidden unit 3 falls from 1 toward -0.6 on the right, and the network output traces the V of |x|."
+forward <- function(w, x) {
+  z <- tanh(cbind(1, x) %*% matrix(w[1:6], nrow = 2))
+  list(z = z, y = drop(cbind(1, z) %*% w[7:10]))
+}
+
+error <- function(w, data) {
+  sum((forward(w, data$x)$y - data$t)^2) / 2
+}
+
+gradient <- function(w, data) {
+  f <- forward(w, data$x)
+  delta_k <- f$y - data$t
+  delta_j <- (1 - f$z^2) * outer(delta_k, w[8:10])
+  c(t(cbind(1, data$x)) %*% delta_j, t(cbind(1, f$z)) %*% delta_k)
+}
+
+descend <- function(w, data, eta, steps) {
+  errors <- numeric(steps)
+  for (i in seq_len(steps)) {
+    w <- w - eta * gradient(w, data)
+    errors[i] <- error(w, data)
+  }
+  errors
+}
+
+set.seed(1)
+w0 <- rnorm(10, sd = 0.5)
+
+bfgs <- optim(w0, error, gradient, data = train, method = "BFGS",
+              control = list(maxit = 1000))
+
+tibble(x = seq(-1, 1, length.out = 201)) |>
+  mutate(as_tibble(forward(bfgs$par, x)$z,
+                   .name_repair = \(names) paste("Hidden unit", 1:3)),
+         `Network output` = forward(bfgs$par, x)$y) |>
+  pivot_longer(-x, names_to = "curve") |>
+  ggplot(aes(x = x, y = value, color = curve)) +
+  geom_line() +
+  geom_point(aes(x = x, y = t), data = train, inherit.aes = FALSE)
+```
+
+###
+
+Each hidden unit is a smooth step, $\tanh(w_0 + w_1 x)$, centered where $w_0 + w_1 x = 0$: unit 2, with an input weight of 6.95, jumps from -1 to 1 around $x = 0.16$, while units 1 and 3 change slowly. The output is $1.17 + 1.80 z_1 + 0.22 z_2 - 1.17 z_3$, so the gentle units build the two arms of the V and the steep one sharpens its bottom.
+
+### Exercise 14
+
+Improve the plot. Draw the hidden units' lines dashed and the network's output solid, put the legend below the plot, and give it a minimal theme. Add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: network-training-14
+#| echo: false
+learnr2::question(
+  "Improve the plot. Draw the hidden units' lines dashed and the network's output solid, put the legend below the plot, and give it a minimal theme. Add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: network-training-14-answer
+#| echo: true
+#| fig-alt: "Line chart of a trained network's output, solid, and its three hidden units' outputs, dashed, against x from -1 to 1, with 50 training points from |x|. Three smooth tanh steps, at different places and of different steepness, add up to the V of |x|."
+forward <- function(w, x) {
+  z <- tanh(cbind(1, x) %*% matrix(w[1:6], nrow = 2))
+  list(z = z, y = drop(cbind(1, z) %*% w[7:10]))
+}
+
+error <- function(w, data) {
+  sum((forward(w, data$x)$y - data$t)^2) / 2
+}
+
+gradient <- function(w, data) {
+  f <- forward(w, data$x)
+  delta_k <- f$y - data$t
+  delta_j <- (1 - f$z^2) * outer(delta_k, w[8:10])
+  c(t(cbind(1, data$x)) %*% delta_j, t(cbind(1, f$z)) %*% delta_k)
+}
+
+descend <- function(w, data, eta, steps) {
+  errors <- numeric(steps)
+  for (i in seq_len(steps)) {
+    w <- w - eta * gradient(w, data)
+    errors[i] <- error(w, data)
+  }
+  errors
+}
+
+set.seed(1)
+w0 <- rnorm(10, sd = 0.5)
+
+bfgs <- optim(w0, error, gradient, data = train, method = "BFGS",
+              control = list(maxit = 1000))
+
+tibble(x = seq(-1, 1, length.out = 201)) |>
+  mutate(as_tibble(forward(bfgs$par, x)$z,
+                   .name_repair = \(names) paste("Hidden unit", 1:3)),
+         `Network output` = forward(bfgs$par, x)$y) |>
+  pivot_longer(-x, names_to = "curve") |>
+  ggplot(aes(x = x, y = value, color = curve)) +
+  geom_line(aes(linetype = curve == "Network output")) +
+  geom_point(aes(x = x, y = t), data = train, inherit.aes = FALSE) +
+  scale_linetype_manual(values = c("dashed", "solid"), guide = "none") +
+  theme_minimal() +
+  theme(legend.position = "bottom") +
+  labs(
+    title = "A Two-Layer Network Fitted to |x|",
+    subtitle = "Three smooth tanh steps, at different places and of different\nsteepness, add up to the V of |x|",
+    x = "x",
+    y = "Output",
+    color = NULL,
+    caption = "Source: 50 simulated points from |x|, seed 1"
+  )
+```
+
+###
+
+The book draws the same kind of picture for all four of its functions in Figure 5.3. Its Figure 5.4 shows the same division of labor in a classifier, where each of two hidden units contributes a straight boundary and the output bends them into a curve.
+
+### Exercise 15
+
+Commit `analysis.qmd` with the message below, and push.
+
+```default
+Train a neural network with backpropagation
+```
+
+In the bash Terminal, run `git log --oneline -3`. CP/CR.
+
+```{r}
+#| label: network-training-15
+#| echo: false
+learnr2::question(
+  "Commit analysis.qmd with the message below, and push. Train a neural network with backpropagation In the bash Terminal, run git log --oneline -3. CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+4f2b7d1 (HEAD -> main, origin/main) Train a neural network with backpropagation
+a83c5e0 Create analysis.qmd
+9d61f22 Initial commit
+```
+
+###
+
+The same backward pass gives other derivatives besides the gradient. Run on the network's outputs instead of its error, it gives the *Jacobian*, the derivatives of the outputs with respect to the inputs, and a second pass gives the exact Hessian at a cost that grows only with $W^2$ (the book's Sections 5.3.4 and 5.4).
+
+## Regularization
+
+The number of hidden units sets how flexible a network is, so it can over-fit as a polynomial does. The chapter's examples of this use the sinusoidal data of Chapter 1, and so will you, with **nnet** doing the training.
+
+### Exercise 1
+
+Start a new chunk with a function, `make_data()`, that takes a number of points `N` and returns a tibble with two columns: `x`, holding `N` values spaced evenly from 0 to 1, and `t`, holding $\sin(2\pi x)$ plus Gaussian noise with standard deviation 0.3. Then set the seed to 1 and use `make_data()` to make `sine_train`, with 10 points, and then `sine_test`, with 100. Print `sine_train`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: regularization-1
+#| echo: false
+learnr2::question(
+  "Start a new chunk with a function, make_data(), that takes a number of points N and returns a tibble with two columns: x, holding N values spaced evenly from 0 to 1, and t, holding sin(2 pi x) plus Gaussian noise with standard deviation 0.3. Then set the seed to 1 and use make_data() to make sine_train, with 10 points, and then sine_test, with 100. Print sine_train. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: regularization-1-answer
+#| echo: true
+make_data <- function(N) {
+  tibble(x = seq(0, 1, length.out = N),
+         t = sin(2 * pi * x) + rnorm(N, sd = 0.3))
+}
+
+set.seed(1)
+sine_train <- make_data(10)
+sine_test <- make_data(100)
+
+sine_train
+```
+
+###
+
+These are the training and test sets of the Introduction tutorial, made by the same recipe with the same seed, so a network's test error here can be set beside a polynomial's there. The book's Figure 5.9 fits networks with 1, 3, and 10 hidden units to ten points like these.
+
+### Exercise 2
+
+Add a new chunk that sets the seed to 1, fits a network with three hidden units and a linear output to `sine_train` with `nnet()`, allowing up to 5,000 iterations and hiding its progress messages, and prints the fit's summary. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: regularization-2
+#| echo: false
+learnr2::question(
+  "Add a new chunk that sets the seed to 1, fits a network with three hidden units and a linear output to sine_train with nnet(), allowing up to 5,000 iterations and hiding its progress messages, and prints the fit's summary. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: regularization-2-answer
+#| echo: true
+set.seed(1)
+nnet(t ~ x, data = sine_train, size = 3, linout = TRUE, maxit = 5000,
+     trace = FALSE) |>
+  summary()
+```
+
+###
+
+The summary lists the 10 weights in the order your own network used, with `b` for a bias, `i1` for the input, `h` for a hidden unit, and `o` for the output. The input weight into hidden unit 2 is 47.76, which turns that unit into an abrupt step, the kind of sharp bend a network makes to reach individual noisy points.
+
+### Exercise 3
+
+Replace the code in that chunk with two functions. `fit_net()` takes a number of hidden units `M` and a `seed`, with a default of 1, sets the seed, and fits the network to `sine_train` as in the last exercise. `rms()` takes a fit and a tibble and returns the RMS error of the fit's predictions for that tibble. Below them, make a table of the training and test RMS errors for $M$ = 1, 3, and 10. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: regularization-3
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk with two functions. fit_net() takes a number of hidden units M and a seed, with a default of 1, sets the seed, and fits the network to sine_train as in the last exercise. rms() takes a fit and a tibble and returns the RMS error of the fit's predictions for that tibble. Below them, make a table of the training and test RMS errors for M = 1, 3, and 10. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: regularization-3-answer
+#| echo: true
+fit_net <- function(M, seed = 1) {
+  set.seed(seed)
+  nnet(t ~ x, data = sine_train, size = M, linout = TRUE, maxit = 5000,
+       trace = FALSE)
+}
+
+rms <- function(fit, data) {
+  sqrt(mean((predict(fit, data) - data$t)^2))
+}
+
+tibble(M = c(1, 3, 10)) |>
+  mutate(fit = map(M, fit_net),
+         train_rms = map_dbl(fit, \(fit) rms(fit, sine_train)),
+         test_rms = map_dbl(fit, \(fit) rms(fit, sine_test))) |>
+  select(-fit)
+```
+
+###
+
+Training error falls from 0.386 to 0.003 as $M$ goes from 1 to 10, while test error is lowest at $M = 3$, 0.338, and rises to 0.427 at $M = 10$. Ten hidden units bring 31 weights to bear on 10 points, and they spend that freedom on the noise.
+
+### Exercise 4
+
+Keep both functions. Replace the table with a plot of the fitted curves for $M$ = 1, 3, and 10, one colored line each, over 201 values of $x$ from 0 to 1, with the points of `sine_train` on top. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: regularization-4
+#| echo: false
+learnr2::question(
+  "Keep both functions. Replace the table with a plot of the fitted curves for M = 1, 3, and 10, one colored line each, over 201 values of x from 0 to 1, with the points of sine_train on top. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: regularization-4-answer
+#| echo: true
+#| fig-alt: "Line chart of three fitted network curves against x from 0 to 1, for 1, 3, and 10 hidden units, with the 10 training points. The 1-unit curve is a single step down near x = 0.45, the 3-unit curve follows the rise and fall of a sine wave, and the 10-unit curve passes through every point with sharp bends, overshooting to about 1.6."
+fit_net <- function(M, seed = 1) {
+  set.seed(seed)
+  nnet(t ~ x, data = sine_train, size = M, linout = TRUE, maxit = 5000,
+       trace = FALSE)
+}
+
+rms <- function(fit, data) {
+  sqrt(mean((predict(fit, data) - data$t)^2))
+}
+
+expand_grid(M = c(1, 3, 10), x = seq(0, 1, length.out = 201)) |>
+  mutate(y = predict(fit_net(first(M)), tibble(x = x))[, 1], .by = M) |>
+  ggplot(aes(x = x, y = y, color = factor(M))) +
+  geom_line() +
+  geom_point(aes(x = x, y = t), data = sine_train, inherit.aes = FALSE)
+```
+
+###
+
+With one hidden unit the network can make just one step, from 0.65 down to -0.53 near $x = 0.45$, while ten hidden units thread every point and overshoot to about 1.6 between them. The book's Figure 5.9 shows the same three sizes of network fitted to ten points from this curve.
+
+### Exercise 5
+
+Training starts from small weights and moves step by step toward a minimum, so stopping it early limits how complex the network gets, another form of regularization (the book's Section 5.5.2).
+
+Give `fit_net()` a third argument, `maxit`, the most iterations allowed, with a default of 5,000. Keep `rms()`, and replace the plot with a table of the training and test RMS errors for $M = 10$, stopped after 10, 20, 30, and so on up to 150 iterations. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: regularization-5
+#| echo: false
+learnr2::question(
+  "Training starts from small weights and moves step by step toward a minimum, so stopping it early limits how complex the network gets, another form of regularization (the book's Section 5.5.2). Give fit_net() a third argument, maxit, the most iterations allowed, with a default of 5,000. Keep rms(), and replace the plot with a table of the training and test RMS errors for M = 10, stopped after 10, 20, 30, and so on up to 150 iterations. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: regularization-5-answer
+#| echo: true
+fit_net <- function(M, seed = 1, maxit = 5000) {
+  set.seed(seed)
+  nnet(t ~ x, data = sine_train, size = M, linout = TRUE, maxit = maxit,
+       trace = FALSE)
+}
+
+rms <- function(fit, data) {
+  sqrt(mean((predict(fit, data) - data$t)^2))
+}
+
+tibble(iterations = seq(10, 150, by = 10)) |>
+  mutate(fit = map(iterations, \(maxit) fit_net(10, maxit = maxit)),
+         train_rms = map_dbl(fit, \(fit) rms(fit, sine_train)),
+         test_rms = map_dbl(fit, \(fit) rms(fit, sine_test))) |>
+  select(-fit)
+```
+
+###
+
+Test error is lowest after 40 iterations, 0.354, while training error goes on falling, from 0.110 there to 0.011 at 150 iterations. In practice the stopping point is chosen on a separate *validation set*, and **nnet**'s own default limit of 100 iterations stops many fits early whether you mean it to or not.
+
+### Exercise 6
+
+Weight decay adds $\frac{\lambda}{2}\mathbf{w}^{\mathsf T}\mathbf{w}$ to the error (the book's (5.112)), pulling every weight toward zero, and `nnet()` calls $\lambda$ `decay`.
+
+Give `fit_net()` a fourth argument, `decay`, with a default of 0. Keep `rms()`, and replace the table with one that shows, for $M = 10$ and a decay of 0, 0.0001, 0.001, 0.01, and 0.1, the training and test RMS errors and the sum of the squared weights. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: regularization-6
+#| echo: false
+learnr2::question(
+  "Weight decay adds lambda/2 times w'w to the error (the book's (5.112)), pulling every weight toward zero, and nnet() calls lambda decay. Give fit_net() a fourth argument, decay, with a default of 0. Keep rms(), and replace the table with one that shows, for M = 10 and a decay of 0, 0.0001, 0.001, 0.01, and 0.1, the training and test RMS errors and the sum of the squared weights. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: regularization-6-answer
+#| echo: true
+fit_net <- function(M, seed = 1, maxit = 5000, decay = 0) {
+  set.seed(seed)
+  nnet(t ~ x, data = sine_train, size = M, linout = TRUE, maxit = maxit,
+       decay = decay, trace = FALSE)
+}
+
+rms <- function(fit, data) {
+  sqrt(mean((predict(fit, data) - data$t)^2))
+}
+
+tibble(decay = c(0, 0.0001, 0.001, 0.01, 0.1)) |>
+  mutate(fit = map(decay, \(decay) fit_net(10, decay = decay)),
+         train_rms = map_dbl(fit, \(fit) rms(fit, sine_train)),
+         test_rms = map_dbl(fit, \(fit) rms(fit, sine_test)),
+         sum_sq_weights = map_dbl(fit, \(fit) sum(fit$wts^2))) |>
+  select(-fit)
+```
+
+###
+
+A decay of 0.001 shrinks the sum of squared weights from 4,259 to 222 and cuts test error from 0.427 to 0.309, while a decay of 0.1 flattens the network until it misses the sine, at 0.614. **nnet** decays the biases too, which the book's Section 5.5.1 argues against: with the biases penalized, merely shifting or rescaling the data changes which function the network fits.
+
+### Exercise 7
+
+The error of a network has many minima, so where training ends depends on where it starts (the book's Section 5.2.1).
+
+Keep both functions. Replace the table with code that makes `starts`, a tibble with one row for each $M$ from 1 to 10 and each `start` from 1 to 30, holding the test RMS error of the network with $M$ hidden units fitted with `start` as its seed. Print `starts`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: regularization-7
+#| echo: false
+learnr2::question(
+  "The error of a network has many minima, so where training ends depends on where it starts (the book's Section 5.2.1). Keep both functions. Replace the table with code that makes starts, a tibble with one row for each M from 1 to 10 and each start from 1 to 30, holding the test RMS error of the network with M hidden units fitted with start as its seed. Print starts. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: regularization-7-answer
+#| echo: true
+fit_net <- function(M, seed = 1, maxit = 5000, decay = 0) {
+  set.seed(seed)
+  nnet(t ~ x, data = sine_train, size = M, linout = TRUE, maxit = maxit,
+       decay = decay, trace = FALSE)
+}
+
+rms <- function(fit, data) {
+  sqrt(mean((predict(fit, data) - data$t)^2))
+}
+
+starts <- expand_grid(M = 1:10, start = 1:30) |>
+  mutate(test_rms = map2_dbl(M, start, \(M, start) rms(fit_net(M, start), sine_test)))
+
+starts
+```
+
+###
+
+The book's Figure 5.10 makes the same comparison, 30 starts for each number of hidden units, but draws its starting weights from a Gaussian with variance 10 rather than **nnet**'s uniform range from -0.7 to 0.7. With one hidden unit, the first ten starts all give test errors between 0.408 and 0.414.
+
+### Exercise 8
+
+Below the code that makes `starts`, replace the line that prints it with a table that shows, for each $M$, the lowest, median, and highest test RMS error across the 30 starts. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: regularization-8
+#| echo: false
+learnr2::question(
+  "Below the code that makes starts, replace the line that prints it with a table that shows, for each M, the lowest, median, and highest test RMS error across the 30 starts. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: regularization-8-answer
+#| echo: true
+fit_net <- function(M, seed = 1, maxit = 5000, decay = 0) {
+  set.seed(seed)
+  nnet(t ~ x, data = sine_train, size = M, linout = TRUE, maxit = maxit,
+       decay = decay, trace = FALSE)
+}
+
+rms <- function(fit, data) {
+  sqrt(mean((predict(fit, data) - data$t)^2))
+}
+
+starts <- expand_grid(M = 1:10, start = 1:30) |>
+  mutate(test_rms = map2_dbl(M, start, \(M, start) rms(fit_net(M, start), sine_test)))
+
+starts |>
+  summarize(lowest = min(test_rms), median = median(test_rms),
+            highest = max(test_rms), .by = M)
+```
+
+###
+
+The 30 starts nearly agree for one to three hidden units, but from $M = 4$ on they scatter: at $M = 6$ the best start scores 0.338 and the worst 10.2. The best start scores about 0.34 for every $M$ from 3 to 6, while the median climbs from 0.351 at $M = 3$ to 0.419 at $M = 10$, so a network's test error depends on its starting weights as much as on its size.
+
+### Exercise 9
+
+Replace the table with a plot of test RMS error against $M$, with one point for each start. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: regularization-9
+#| echo: false
+learnr2::question(
+  "Replace the table with a plot of test RMS error against M, with one point for each start. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: regularization-9-answer
+#| echo: true
+#| fig-alt: "Scatterplot of test RMS error against the number of hidden units M from 1 to 10, one point for each of 30 starts. Nearly every point lies between 0.3 and 1, but one point at M = 6 sits at about 10."
+fit_net <- function(M, seed = 1, maxit = 5000, decay = 0) {
+  set.seed(seed)
+  nnet(t ~ x, data = sine_train, size = M, linout = TRUE, maxit = maxit,
+       decay = decay, trace = FALSE)
+}
+
+rms <- function(fit, data) {
+  sqrt(mean((predict(fit, data) - data$t)^2))
+}
+
+starts <- expand_grid(M = 1:10, start = 1:30) |>
+  mutate(test_rms = map2_dbl(M, start, \(M, start) rms(fit_net(M, start), sine_test)))
+
+starts |>
+  ggplot(aes(x = M, y = test_rms)) +
+  geom_point()
+```
+
+###
+
+The point at 10.2 is start 20 with six hidden units, which fits the ten training points almost exactly but swings down to -36.4 between two of them. It is one of ten fits without decay that stopped at the 5,000-iteration limit before converging. It squashes the other 299 points against the bottom of the plot.
+
+### Exercise 10
+
+Change `starts` so that it also has a `decay` column, with 300 fits with no decay and 300 more with a decay of 0.001, the same $M$ and starts for each. Color the plot's points by decay. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: regularization-10
+#| echo: false
+learnr2::question(
+  "Change starts so that it also has a decay column, with 300 fits with no decay and 300 more with a decay of 0.001, the same M and starts for each. Color the plot's points by decay. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: regularization-10-answer
+#| echo: true
+#| fig-alt: "Scatterplot of test RMS error against the number of hidden units M, one point for each of 30 starts, colored by a weight decay of 0 or 0.001. The points without decay spread upward as M grows, with one at about 10, while the points with decay stay in a tight band near 0.3."
+fit_net <- function(M, seed = 1, maxit = 5000, decay = 0) {
+  set.seed(seed)
+  nnet(t ~ x, data = sine_train, size = M, linout = TRUE, maxit = maxit,
+       decay = decay, trace = FALSE)
+}
+
+rms <- function(fit, data) {
+  sqrt(mean((predict(fit, data) - data$t)^2))
+}
+
+starts <- expand_grid(decay = c(0, 0.001), M = 1:10, start = 1:30) |>
+  mutate(test_rms = pmap_dbl(list(M, start, decay), \(M, start, decay) {
+    rms(fit_net(M, start, decay = decay), sine_test)
+  }))
+
+starts |>
+  ggplot(aes(x = M, y = test_rms, color = factor(decay))) +
+  geom_point()
+```
+
+###
+
+With a decay of 0.001, the 30 starts at each $M$ land almost on top of one another, from 0.321 to 0.324 at $M = 2$ and all at 0.309 at $M = 10$. The penalty makes large weights costly, so the sharp bends that let unpenalized networks wander into their own odd minima no longer pay.
+
+### Exercise 11
+
+Improve the plot. Put the y-axis on a log scale, spread each $M$'s points sideways a little so they do not hide each other, and add a dashed horizontal line at the test RMS error of the true curve, $\sin(2\pi x)$, itself. Show every $M$ on the x-axis, label the decays in words, put the legend below the plot, and give it a minimal theme. Add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: regularization-11
+#| echo: false
+learnr2::question(
+  "Improve the plot. Put the y-axis on a log scale, spread each M's points sideways a little so they do not hide each other, and add a dashed horizontal line at the test RMS error of the true curve, sin(2 pi x), itself. Show every M on the x-axis, label the decays in words, put the legend below the plot, and give it a minimal theme. Add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: regularization-11-answer
+#| echo: true
+#| fig-alt: "Jittered scatterplot of test RMS error, on a log scale, against hidden units M from 1 to 10, 30 starts each, colored by no weight decay or weight decay 0.001, with a dashed line at the noise floor. Without weight decay, test error depends on the starting weights as much as on M, while with a decay of 0.001 all 30 starts agree at every M."
+fit_net <- function(M, seed = 1, maxit = 5000, decay = 0) {
+  set.seed(seed)
+  nnet(t ~ x, data = sine_train, size = M, linout = TRUE, maxit = maxit,
+       decay = decay, trace = FALSE)
+}
+
+rms <- function(fit, data) {
+  sqrt(mean((predict(fit, data) - data$t)^2))
+}
+
+starts <- expand_grid(decay = c(0, 0.001), M = 1:10, start = 1:30) |>
+  mutate(test_rms = pmap_dbl(list(M, start, decay), \(M, start, decay) {
+    rms(fit_net(M, start, decay = decay), sine_test)
+  }))
+
+noise_floor <- sqrt(mean((sin(2 * pi * sine_test$x) - sine_test$t)^2))
+
+starts |>
+  mutate(decay = if_else(decay == 0, "No weight decay", "Weight decay 0.001")) |>
+  ggplot(aes(x = M, y = test_rms, color = decay)) +
+  geom_hline(yintercept = noise_floor, linetype = "dashed") +
+  geom_jitter(width = 0.2, height = 0, alpha = 0.5) +
+  scale_x_continuous(breaks = 1:10) +
+  scale_y_log10() +
+  theme_minimal() +
+  theme(legend.position = "bottom") +
+  labs(
+    title = "Test Error of 30 Starts for Each Number of Hidden Units",
+    subtitle = "Without weight decay, test error depends on the starting weights as much as on M.\nWith a decay of 0.001, all 30 starts agree at every M",
+    x = "Hidden units M",
+    y = "Test RMS error (log scale)",
+    color = NULL,
+    caption = "Source: simulated sine data, 10 training and 100 test points, seed 1"
+  )
+```
+
+###
+
+With weight decay, ten hidden units reach a test error of 0.309, below the 0.337 of the best unpenalized network of any size and 0.033 above the noise floor of 0.276. Without a penalty, the book's advice is to train from many starts and keep the one with the lowest error on a validation set, but weight decay makes the start nearly irrelevant.
+
+## Summary
+
+This tutorial covered Chapter 5: Neural Networks from [*Pattern Recognition and Machine Learning*](https://www.microsoft.com/en-us/research/people/cmbishop/prml-book/) by Christopher M. Bishop. You have written a two-layer network with three tanh hidden units in plain R, computed its gradient by backpropagation and checked it with finite differences, trained it by gradient descent and by a quasi-Newton method, and then used the **nnet** package to see how local minima, weight decay, and early stopping shape a network fitted to ten noisy points.
+
+For more on fitting neural networks, read Chapter 11 of [*The Elements of Statistical Learning*](https://hastie.su.domains/ElemStatLearn/) by Trevor Hastie, Robert Tibshirani, and Jerome Friedman. For the Bayesian view of networks that closes the chapter, which grew out of David MacKay's papers that it cites, read the part on neural networks of MacKay's [*Information Theory, Inference, and Learning Algorithms*](https://www.inference.org.uk/itila/book.html).
+
+### Exercise 1
+
+Render one last time. Your page should show your two plots. Commit and push.
+
+Open your repo on GitHub, click `analysis.qmd`, and paste the URL of that page below.
+
+```{r}
+#| label: summary-1
+#| echo: false
+learnr2::question(
+  "Render one last time. Your page should show your two plots. Commit and push. Open your repo on GitHub, click analysis.qmd, and paste the URL of that page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://github.com/your-github-username/neural-networks/blob/main/analysis.qmd
+```
+
+###
+
+A network trained by least squares predicts the average target at each input, which fails when one input can lead to several quite different targets, as in finding the joint angles that put a robot arm's hand in a given place. A *mixture density network* (the book's Section 5.6) instead lets the network's outputs set the weights, means, and variances of a mixture of Gaussians, so it can predict a whole distribution with several peaks.
+
+### Exercise 2
+
+Publish your analysis to GitHub Pages. In a bash Terminal, run:
+
+```bash
+quarto publish gh-pages analysis.qmd
+```
+
+Paste the URL of your published page below.
+
+```{r}
+#| label: summary-2
+#| echo: false
+learnr2::question(
+  "Publish your analysis to GitHub Pages. In a bash Terminal, run: quarto publish gh-pages analysis.qmd. Paste the URL of your published page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://your-github-username.github.io/neural-networks/
+```
+
+###
+
+A Bayesian network (the book's Section 5.7) treats the weights as uncertain, approximating their posterior by a Gaussian centered on the penalized minimum, with the Hessian setting its spread. Its predictions then carry two kinds of variance, the noise in the targets and the uncertainty in the weights, $\sigma^2(\mathbf{x}) = \beta^{-1} + \mathbf{g}^{\mathsf T}\mathbf{A}^{-1}\mathbf{g}$ (the book's (5.173)), and the second grows wherever the training data say little.
+
+## Your Answers
+
+```{r}
+#| label: your-answers-1
+#| echo: false
+learnr2::question(
+  "How many minutes, approximately, did it take you to complete this
+  tutorial? For example, an hour and a half would be 90 minutes.",
+  type = "reflection_editable",
+  validate = "integer"
+)
+```
+
+```{r}
+#| label: your-answers-2
+#| echo: false
+learnr2::download_answers_button(filename_prefix = "neural-networks")
+```

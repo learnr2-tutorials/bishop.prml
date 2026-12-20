@@ -153,6 +153,13 @@ tutorial's findings when it is pushed.
   `MASS::mcycle`: a Gaussian process fitted by maximum likelihood (matching
   DiceKriging's `km()`) uses one noise level, so its band is far too wide before
   impact (28 readings, none near the band edge).
+- **Chapter 5.** Backpropagation agrees with central differences to within
+  2e-9; from one start, gradient descent reaches an error of 0.0278 after 2,000
+  steps while BFGS reaches 0.00516, and the Hessian's eigenvalues span a factor of
+  1.6 million; three tanh units add up to the V of |x|. On Chapter 1's ten points,
+  test error without weight decay depends on the starting weights as much as on M
+  (0.338 to 10.2 across 30 starts at M = 6), and a decay of 0.001 makes all starts
+  agree.
 
 ## Departures from the guide
 

@@ -1,5 +1,7 @@
 # bishop.prml (development version)
 
+* Added the tutorial for Chapter 5, *Neural Networks* (`neural-networks`).
+
 * Added the tutorial for Chapter 6, *Kernel Methods* (`kernel-methods`).
 
 * Added the tutorial for Chapter 4, *Linear Models for Classification*

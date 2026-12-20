@@ -27,6 +27,7 @@ Suggests:
     DiceKriging,
     knitr,
     MASS,
+    nnet,
     quarto,
     testthat,
     tidyverse
