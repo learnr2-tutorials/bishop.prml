@@ -1,0 +1,1382 @@
+---
+title: "Sequential Data"
+subtitle: "Hidden Markov models with the forward-backward and Viterbi algorithms, and linear dynamical systems with the Kalman filter and smoother."
+format: live-html
+engine: knitr
+toc: true
+toc-depth: 2
+learnr2:
+  ordering: 13
+---
+
+{{< include _extensions/r-wasm/live/_knitr.qmd >}}
+
+```{r}
+#| label: setup
+#| include: false
+library(tidyverse)
+library(HMM)
+knitr::opts_chunk$set(out.width = "90%")
+```
+
+## Student Information
+
+```{r}
+#| label: student-information-1
+#| echo: false
+learnr2::student_info()
+```
+
+## Introduction
+
+This tutorial covers Chapter 13: Sequential Data from [*Pattern Recognition and Machine Learning*](https://www.microsoft.com/en-us/research/people/cmbishop/prml-book/) by Christopher M. Bishop. You will simulate a casino that now and then swaps a fair die for a loaded one, write the forward-backward and Viterbi algorithms that work out from the rolls alone when the loaded die was in play, and then write the Kalman filter and smoother that track a noisy random walk and the shifting level of the river Nile.
+
+### Exercise 1
+
+You should be doing this tutorial in a repo named `sequential-data`. If you are not, create one and then connect to it.
+
+Create a new file, `analysis.qmd`, with the title `"Sequential Data"` and your name as the author. In a bash Terminal, render it:
+
+```bash
+quarto render analysis.qmd
+```
+
+Open `analysis.html` with Live Server (right-click it in the Explorer → **Open with Live Server**) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to "Render" when we want you to take these steps.
+
+Create a `.gitignore` with `analysis_files` followed by a blank line. Commit and push. Use AI however you like.
+
+If `show_file()` fails, it is probably because you have not yet loaded `library(learnr2)` in the R Terminal.
+
+In the R Terminal, run `show_file(".gitignore")`. CP/CR.
+
+```{r}
+#| label: introduction-1
+#| echo: false
+learnr2::question(
+  "You should be doing this tutorial in a repo named sequential-data. If you are not, create one and then connect to it. Create a new file, analysis.qmd, with the title \"Sequential Data\" and your name as the author. In a bash Terminal, render it: quarto render analysis.qmd Open analysis.html with Live Server (right-click it in the Explorer → Open with Live Server) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to \"Render\" when we want you to take these steps. Create a .gitignore with analysis_files followed by a blank line. Commit and push. Use AI however you like. If show_file() fails, it is probably because you have not yet loaded library(learnr2) in the R Terminal. In the R Terminal, run show_file(\".gitignore\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_files
+```
+
+###
+
+Every earlier chapter treated its data points as independent draws from one distribution, but in a time series, a DNA strand, or a sentence, each value carries information about the next. The simplest way to model that is a first-order *Markov chain*, in which each observation depends only on the one just before it: $p(x_1, \dots, x_N) = p(x_1) \prod_{n=2}^{N} p(x_n \mid x_{n-1})$ (the book's (13.2)).
+
+### Exercise 2
+
+Add a chunk to `analysis.qmd` that loads the **[tidyverse](https://www.tidyverse.org/)** and the **[HMM](https://cran.r-project.org/package=HMM)** package, with `#| message: false` so the startup messages stay out of the rendered page. Add `execute: echo: false` to the YAML header. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: introduction-2
+#| echo: false
+learnr2::question(
+  "Add a chunk to analysis.qmd that loads the tidyverse and the HMM package, with #| message: false so the startup messages stay out of the rendered page. Add execute: echo: false to the YAML header. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+library(tidyverse)
+library(HMM)
+```
+
+###
+
+**HMM** is a small package for hidden Markov models with discrete observations, which you will check your own code against. Its larger cousin, **[depmixS4](https://cran.r-project.org/package=depmixS4)**, fits hidden Markov models with many kinds of observation and covariates, and for linear dynamical systems base R's **[stats](https://stat.ethz.ch/R-manual/R-devel/library/stats/html/00Index.html)** package has `StructTS()`, with **[KFAS](https://cran.r-project.org/package=KFAS)** and **[dlm](https://cran.r-project.org/package=dlm)** going further.
+
+## Hidden Markov models
+
+A *hidden Markov model* puts the Markov chain on hidden states rather than on the observations, and lets each hidden state emit an observation. Here the hidden state is which die a casino is using, and the observations are the numbers it rolls.
+
+### Exercise 1
+
+The casino has a fair die and a loaded die, which shows a six half the time and each other number one time in ten. After each roll, it keeps a fair die with probability 0.95 and a loaded one with probability 0.90, and otherwise switches.
+
+Add a chunk that sets up this model. Make `A`, the 2 by 2 matrix of transition probabilities, with rows and columns named `Fair` and `Loaded`, where the entry in row $j$ and column $k$ is the probability of moving from die $j$ to die $k$. Make `init`, the probabilities of starting with each die, 0.5 each. Make `B`, the 2 by 6 matrix of emission probabilities, with one row for each die and one column for each face. Print `B`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: hidden-markov-models-1
+#| echo: false
+learnr2::question(
+  "The casino has a fair die and a loaded die, which shows a six half the time and each other number one time in ten. After each roll, it keeps a fair die with probability 0.95 and a loaded one with probability 0.90, and otherwise switches. Add a chunk that sets up this model. Make A, the 2 by 2 matrix of transition probabilities, with rows and columns named Fair and Loaded, where the entry in row j and column k is the probability of moving from die j to die k. Make init, the probabilities of starting with each die, 0.5 each. Make B, the 2 by 6 matrix of emission probabilities, with one row for each die and one column for each face. Print B. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: hidden-markov-models-1-answer
+#| echo: true
+A <- matrix(c(0.95, 0.05,
+              0.10, 0.90),
+            nrow = 2, byrow = TRUE,
+            dimnames = list(c("Fair", "Loaded"), c("Fair", "Loaded")))
+init <- c(Fair = 0.5, Loaded = 0.5)
+B <- rbind(Fair = rep(1 / 6, 6),
+           Loaded = c(rep(0.1, 5), 0.5))
+
+B
+```
+
+###
+
+The three pieces are the book's $\mathbf{A}$, $\boldsymbol{\pi}$, and emission probabilities $p(x_n \mid z_n)$ (its (13.7) to (13.9)), and each row of `A` and `B` sums to 1, so `A` has only $K(K-1) = 2$ free numbers. The casino comes from *Biological Sequence Analysis* by Durbin, Eddy, Krogh, and Mitchison, which the chapter cites for the use of hidden Markov models on DNA and proteins.
+
+### Exercise 2
+
+In that chunk, add a function, `simulate_hmm()`, that takes a number of rolls `N`, `init`, `A`, and `B`, and simulates the casino: draw the first die from `init`, each later die from the row of `A` for the die before it, and each roll from the row of `B` for its die. It returns a tibble with columns `n`, the roll's number, `state`, the die's name, and `roll`, the face from 1 to 6. Set the seed to 1 and use `simulate_hmm()` to make `rolls`, with 300 rolls. Print `rolls` instead of `B`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: hidden-markov-models-2
+#| echo: false
+learnr2::question(
+  "In that chunk, add a function, simulate_hmm(), that takes a number of rolls N, init, A, and B, and simulates the casino: draw the first die from init, each later die from the row of A for the die before it, and each roll from the row of B for its die. It returns a tibble with columns n, the roll's number, state, the die's name, and roll, the face from 1 to 6. Set the seed to 1 and use simulate_hmm() to make rolls, with 300 rolls. Print rolls instead of B. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: hidden-markov-models-2-answer
+#| echo: true
+A <- matrix(c(0.95, 0.05,
+              0.10, 0.90),
+            nrow = 2, byrow = TRUE,
+            dimnames = list(c("Fair", "Loaded"), c("Fair", "Loaded")))
+init <- c(Fair = 0.5, Loaded = 0.5)
+B <- rbind(Fair = rep(1 / 6, 6),
+           Loaded = c(rep(0.1, 5), 0.5))
+
+simulate_hmm <- function(N, init, A, B) {
+  z <- numeric(N)
+  x <- numeric(N)
+  z[1] <- sample(2, 1, prob = init)
+  x[1] <- sample(6, 1, prob = B[z[1], ])
+  for (n in 2:N) {
+    z[n] <- sample(2, 1, prob = A[z[n - 1], ])
+    x[n] <- sample(6, 1, prob = B[z[n], ])
+  }
+  tibble(n = 1:N, state = rownames(A)[z], roll = x)
+}
+
+set.seed(1)
+rolls <- simulate_hmm(300, init, A, B)
+
+rolls
+```
+
+###
+
+Drawing each variable after the ones it depends on is *ancestral sampling*, and it is how the book generates data from any directed graph. The first three rolls came from the loaded die, but from here on you will pretend not to know the `state` column, and use it only to score how well the algorithms recover it.
+
+### Exercise 3
+
+Add a new chunk with a table that shows, for each die, the number of rolls it made, the share of those rolls that were sixes, and the mean roll. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: hidden-markov-models-3
+#| echo: false
+learnr2::question(
+  "Add a new chunk with a table that shows, for each die, the number of rolls it made, the share of those rolls that were sixes, and the mean roll. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: hidden-markov-models-3-answer
+#| echo: true
+rolls |>
+  summarize(rolls = n(), sixes = mean(roll == 6), mean_roll = mean(roll),
+            .by = state)
+```
+
+###
+
+The loaded die made 129 of the 300 rolls, and half of them, 50.4%, were sixes, against 12.9% for the fair die. Ignore the order of the rolls and they are a mixture of two distributions, as in the book's Chapter 9, but in a hidden Markov model the choice of component at each roll depends on the choice at the roll before.
+
+### Exercise 4
+
+Replace the table with one that shows, for each die, the number of unbroken runs of rolls it made, the mean and longest run length, and the run length the model expects, $1/(1 - A_{kk})$, where $A_{kk}$ is the probability of keeping die $k$. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: hidden-markov-models-4
+#| echo: false
+learnr2::question(
+  "Replace the table with one that shows, for each die, the number of unbroken runs of rolls it made, the mean and longest run length, and the run length the model expects, 1/(1 - A_kk), where A_kk is the probability of keeping die k. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: hidden-markov-models-4-answer
+#| echo: true
+rle(rolls$state) |>
+  unclass() |>
+  as_tibble() |>
+  summarize(runs = n(), mean_length = mean(lengths), longest = max(lengths),
+            .by = values) |>
+  mutate(expected = 1 / (1 - diag(A)[values]))
+```
+
+###
+
+The loaded die's 12 runs average 10.8 rolls, close to the expected 10, while the fair die's 11 runs average 15.5 against an expected 20, a gap that so few runs can easily produce. Since each roll keeps the same die with the same probability, the chance of a run lasting $T$ rolls decays exponentially in $T$ (the book's (13.74)), which the book counts as a weakness of the model for real processes whose states have more regular durations.
+
+### Exercise 5
+
+Working out which die was in use starts with the *forward recursion*. Its scaled form keeps $\widehat{\alpha}(z_n) = p(z_n \mid x_1, \dots, x_n)$, the probability of each die given the rolls so far. Start with $\widehat{\alpha}(z_1)$ proportional to $\pi_k \, p(x_1 \mid k)$, then step forward with $c_n \widehat{\alpha}(z_n) = p(x_n \mid z_n) \sum_{z_{n-1}} \widehat{\alpha}(z_{n-1}) \, p(z_n \mid z_{n-1})$ (the book's (13.59)), where $c_n$ is the number that makes $\widehat{\alpha}(z_n)$ sum to 1.
+
+Replace the code in that chunk with a function, `forward()`, that takes the rolls `x`, `init`, `A`, and `B`, and returns a list holding the $N$ by 2 matrix of $\widehat{\alpha}(z_n)$, `alpha`, and the vector of $c_n$, `c`. Below it, make a table of two log-likelihoods: the model's, $\ln p(\mathbf{X}) = \sum_n \ln c_n$ (the book's (13.63)), for `rolls`, and that of a model in which the die is always fair. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: hidden-markov-models-5
+#| echo: false
+learnr2::question(
+  "Working out which die was in use starts with the forward recursion. Its scaled form keeps alpha-hat(z_n) = p(z_n | x_1, ..., x_n), the probability of each die given the rolls so far. Start with alpha-hat(z_1) proportional to pi_k p(x_1 | k), then step forward with c_n alpha-hat(z_n) = p(x_n | z_n) times the sum over z_(n-1) of alpha-hat(z_(n-1)) p(z_n | z_(n-1)) (the book's (13.59)), where c_n is the number that makes alpha-hat(z_n) sum to 1. Replace the code in that chunk with a function, forward(), that takes the rolls x, init, A, and B, and returns a list holding the N by 2 matrix of alpha-hat(z_n), alpha, and the vector of c_n, c. Below it, make a table of two log-likelihoods: the model's, ln p(X) = the sum of ln c_n (the book's (13.63)), for rolls, and that of a model in which the die is always fair. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: hidden-markov-models-5-answer
+#| echo: true
+forward <- function(x, init, A, B) {
+  N <- length(x)
+  E <- t(B[, x])
+  alpha <- matrix(0, N, length(init))
+  c <- numeric(N)
+  a <- init * E[1, ]
+  for (n in 1:N) {
+    if (n > 1) a <- (alpha[n - 1, ] %*% A) * E[n, ]
+    c[n] <- sum(a)
+    alpha[n, ] <- a / c[n]
+  }
+  list(alpha = alpha, c = c)
+}
+
+tibble(model = c("Hidden Markov model", "Always fair"),
+       log_likelihood = c(sum(log(forward(rolls$roll, init, A, B)$c)),
+                          nrow(rolls) * log(1 / 6)))
+```
+
+###
+
+The likelihood itself, the product of the $c_n$, is $1.0 \times 10^{-226}$, and the unscaled $\alpha(z_n)$ of the book's (13.36) shrink just as fast, so for 1,000 rolls they fall below the smallest number a computer can store and become 0. Scaling each step to sum to 1 keeps every number near 1 while the $c_n$ carry the likelihood, which beats the always-fair model by 17.2 on the log scale.
+
+### Exercise 6
+
+The *backward recursion* runs the other way. Start with $\widehat{\beta}(z_N) = 1$, then step back with $c_{n+1} \widehat{\beta}(z_n) = \sum_{z_{n+1}} \widehat{\beta}(z_{n+1}) \, p(x_{n+1} \mid z_{n+1}) \, p(z_{n+1} \mid z_n)$ (the book's (13.62)), reusing the $c_n$ from the forward pass. The probability of each die given all the rolls is then $\gamma(z_n) = \widehat{\alpha}(z_n) \widehat{\beta}(z_n)$ (the book's (13.64)).
+
+Keep `forward()`. Add a function, `backward()`, that takes `x`, `A`, `B`, and the `c` from `forward()`, and returns the $N$ by 2 matrix of $\widehat{\beta}(z_n)$. Replace the table with code that adds a column, `p_loaded`, to `rolls`, holding $\gamma(z_n)$ for the loaded die, and prints `rolls`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: hidden-markov-models-6
+#| echo: false
+learnr2::question(
+  "The backward recursion runs the other way. Start with beta-hat(z_N) = 1, then step back with c_(n+1) beta-hat(z_n) = the sum over z_(n+1) of beta-hat(z_(n+1)) p(x_(n+1) | z_(n+1)) p(z_(n+1) | z_n) (the book's (13.62)), reusing the c_n from the forward pass. The probability of each die given all the rolls is then gamma(z_n) = alpha-hat(z_n) beta-hat(z_n) (the book's (13.64)). Keep forward(). Add a function, backward(), that takes x, A, B, and the c from forward(), and returns the N by 2 matrix of beta-hat(z_n). Replace the table with code that adds a column, p_loaded, to rolls, holding gamma(z_n) for the loaded die, and prints rolls. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: hidden-markov-models-6-answer
+#| echo: true
+forward <- function(x, init, A, B) {
+  N <- length(x)
+  E <- t(B[, x])
+  alpha <- matrix(0, N, length(init))
+  c <- numeric(N)
+  a <- init * E[1, ]
+  for (n in 1:N) {
+    if (n > 1) a <- (alpha[n - 1, ] %*% A) * E[n, ]
+    c[n] <- sum(a)
+    alpha[n, ] <- a / c[n]
+  }
+  list(alpha = alpha, c = c)
+}
+
+backward <- function(x, A, B, c) {
+  N <- length(x)
+  E <- t(B[, x])
+  beta <- matrix(1, N, nrow(A))
+  for (n in (N - 1):1) {
+    beta[n, ] <- A %*% (E[n + 1, ] * beta[n + 1, ]) / c[n + 1]
+  }
+  beta
+}
+
+fw <- forward(rolls$roll, init, A, B)
+rolls <- rolls |>
+  mutate(p_loaded = (fw$alpha * backward(roll, A, B, fw$c))[, 2])
+
+rolls
+```
+
+###
+
+The first roll, a six, gets a probability of 0.423 that it came from the loaded die, and the fair rolls from the fourth on fall below 0.1. Each $\gamma(z_n)$ uses the rolls after $n$ as well as those before it, so this is the two-pass *forward-backward algorithm*, which the book also derives as the sum-product algorithm of its Chapter 8 applied to the model's chain-shaped graph.
+
+### Exercise 7
+
+The **HMM** package builds a model with `initHMM()`, which takes the states, the symbols, and the three sets of probabilities, and computes the same posterior probabilities with `posterior()`.
+
+Keep both functions and the code that adds `p_loaded`. Replace the line that prints `rolls` with code that builds the casino in **HMM**, saved as `hmm`, and shows the largest absolute difference between its posterior probabilities of the loaded die and `p_loaded`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: hidden-markov-models-7
+#| echo: false
+learnr2::question(
+  "The HMM package builds a model with initHMM(), which takes the states, the symbols, and the three sets of probabilities, and computes the same posterior probabilities with posterior(). Keep both functions and the code that adds p_loaded. Replace the line that prints rolls with code that builds the casino in HMM, saved as hmm, and shows the largest absolute difference between its posterior probabilities of the loaded die and p_loaded. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: hidden-markov-models-7-answer
+#| echo: true
+forward <- function(x, init, A, B) {
+  N <- length(x)
+  E <- t(B[, x])
+  alpha <- matrix(0, N, length(init))
+  c <- numeric(N)
+  a <- init * E[1, ]
+  for (n in 1:N) {
+    if (n > 1) a <- (alpha[n - 1, ] %*% A) * E[n, ]
+    c[n] <- sum(a)
+    alpha[n, ] <- a / c[n]
+  }
+  list(alpha = alpha, c = c)
+}
+
+backward <- function(x, A, B, c) {
+  N <- length(x)
+  E <- t(B[, x])
+  beta <- matrix(1, N, nrow(A))
+  for (n in (N - 1):1) {
+    beta[n, ] <- A %*% (E[n + 1, ] * beta[n + 1, ]) / c[n + 1]
+  }
+  beta
+}
+
+fw <- forward(rolls$roll, init, A, B)
+rolls <- rolls |>
+  mutate(p_loaded = (fw$alpha * backward(roll, A, B, fw$c))[, 2])
+
+hmm <- initHMM(States = c("Fair", "Loaded"), Symbols = 1:6,
+               startProbs = init, transProbs = A, emissionProbs = B)
+
+max(abs(posterior(hmm, rolls$roll)["Loaded", ] - rolls$p_loaded))
+```
+
+###
+
+The two agree to within $3 \times 10^{-13}$, a difference of rounding alone, since **HMM** keeps its forward and backward quantities as logarithms instead of scaling them. When the probabilities in `A` and `B` are unknown, the EM algorithm of Chapter 9 learns them: its E step is this forward-backward pass, and its M step re-estimates $A_{jk}$ from the expected number of switches from die $j$ to die $k$ (the book's (13.19)), which **HMM** does with `baumWelch()`.
+
+### Exercise 8
+
+The *Viterbi algorithm* finds the single most probable sequence of dice. It keeps $\omega(z_n)$, the log probability of the best path that ends in each state at roll $n$. Start with $\omega(z_1) = \ln \pi_k + \ln p(x_1 \mid k)$ (the book's (13.69)), then step forward with $\omega(z_{n+1}) = \ln p(x_{n+1} \mid z_{n+1}) + \max_{z_n} \{ \ln p(z_{n+1} \mid z_n) + \omega(z_n) \}$ (the book's (13.68)), recording which $z_n$ gave each maximum. At the end, take the best final state and trace the recorded choices back to the start (the book's (13.71)).
+
+Keep `forward()`, `backward()`, the code that adds `p_loaded`, and `hmm`. Add a function, `viterbi()`, that takes `x`, `init`, `A`, and `B`, and returns the names of the dice on the most probable path. Add a column, `viterbi`, to `rolls`, holding that path. Replace the comparison with a table of the number of unbroken runs of each die in three sequences: the true `state`, the more probable die at each roll according to `p_loaded`, and `viterbi`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: hidden-markov-models-8
+#| echo: false
+learnr2::question(
+  "The Viterbi algorithm finds the single most probable sequence of dice. It keeps omega(z_n), the log probability of the best path that ends in each state at roll n. Start with omega(z_1) = ln pi_k + ln p(x_1 | k) (the book's (13.69)), then step forward with omega(z_(n+1)) = ln p(x_(n+1) | z_(n+1)) + the max over z_n of (ln p(z_(n+1) | z_n) + omega(z_n)) (the book's (13.68)), recording which z_n gave each maximum. At the end, take the best final state and trace the recorded choices back to the start (the book's (13.71)). Keep forward(), backward(), the code that adds p_loaded, and hmm. Add a function, viterbi(), that takes x, init, A, and B, and returns the names of the dice on the most probable path. Add a column, viterbi, to rolls, holding that path. Replace the comparison with a table of the number of unbroken runs of each die in three sequences: the true state, the more probable die at each roll according to p_loaded, and viterbi. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: hidden-markov-models-8-answer
+#| echo: true
+forward <- function(x, init, A, B) {
+  N <- length(x)
+  E <- t(B[, x])
+  alpha <- matrix(0, N, length(init))
+  c <- numeric(N)
+  a <- init * E[1, ]
+  for (n in 1:N) {
+    if (n > 1) a <- (alpha[n - 1, ] %*% A) * E[n, ]
+    c[n] <- sum(a)
+    alpha[n, ] <- a / c[n]
+  }
+  list(alpha = alpha, c = c)
+}
+
+backward <- function(x, A, B, c) {
+  N <- length(x)
+  E <- t(B[, x])
+  beta <- matrix(1, N, nrow(A))
+  for (n in (N - 1):1) {
+    beta[n, ] <- A %*% (E[n + 1, ] * beta[n + 1, ]) / c[n + 1]
+  }
+  beta
+}
+
+viterbi <- function(x, init, A, B) {
+  N <- length(x)
+  log_E <- log(t(B[, x]))
+  omega <- matrix(0, N, length(init))
+  best <- matrix(0, N, length(init))
+  omega[1, ] <- log(init) + log_E[1, ]
+  for (n in 2:N) {
+    scores <- omega[n - 1, ] + log(A)
+    best[n, ] <- apply(scores, 2, which.max)
+    omega[n, ] <- apply(scores, 2, max) + log_E[n, ]
+  }
+  z <- numeric(N)
+  z[N] <- which.max(omega[N, ])
+  for (n in (N - 1):1) z[n] <- best[n + 1, z[n + 1]]
+  rownames(A)[z]
+}
+
+fw <- forward(rolls$roll, init, A, B)
+rolls <- rolls |>
+  mutate(p_loaded = (fw$alpha * backward(roll, A, B, fw$c))[, 2],
+         viterbi = viterbi(roll, init, A, B))
+
+hmm <- initHMM(States = c("Fair", "Loaded"), Symbols = 1:6,
+               startProbs = init, transProbs = A, emissionProbs = B)
+
+rolls |>
+  mutate(posterior = if_else(p_loaded > 0.5, "Loaded", "Fair")) |>
+  summarize(across(c(state, posterior, viterbi), \(z) length(rle(z)$lengths)))
+```
+
+###
+
+The dice really changed hands 22 times, making 23 runs, but the posterior probabilities give 14 runs and the Viterbi path only 7. Every switch on a path costs a factor of 0.05 or 0.10, so the most probable path keeps only switches that many rolls support, while choosing each roll's likelier die on its own can produce a sequence that the model rates as improbable, or even impossible when a transition has probability zero (the book's Section 13.2.5).
+
+### Exercise 9
+
+Your `viterbi()` has the same name as the **HMM** package's function, so call that one as `HMM::viterbi()`.
+
+Keep everything, but replace the table with code that counts the rolls on which your `viterbi` column and the path from `HMM::viterbi()` for `hmm` disagree. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: hidden-markov-models-9
+#| echo: false
+learnr2::question(
+  "Your viterbi() has the same name as the HMM package's function, so call that one as HMM::viterbi(). Keep everything, but replace the table with code that counts the rolls on which your viterbi column and the path from HMM::viterbi() for hmm disagree. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: hidden-markov-models-9-answer
+#| echo: true
+forward <- function(x, init, A, B) {
+  N <- length(x)
+  E <- t(B[, x])
+  alpha <- matrix(0, N, length(init))
+  c <- numeric(N)
+  a <- init * E[1, ]
+  for (n in 1:N) {
+    if (n > 1) a <- (alpha[n - 1, ] %*% A) * E[n, ]
+    c[n] <- sum(a)
+    alpha[n, ] <- a / c[n]
+  }
+  list(alpha = alpha, c = c)
+}
+
+backward <- function(x, A, B, c) {
+  N <- length(x)
+  E <- t(B[, x])
+  beta <- matrix(1, N, nrow(A))
+  for (n in (N - 1):1) {
+    beta[n, ] <- A %*% (E[n + 1, ] * beta[n + 1, ]) / c[n + 1]
+  }
+  beta
+}
+
+viterbi <- function(x, init, A, B) {
+  N <- length(x)
+  log_E <- log(t(B[, x]))
+  omega <- matrix(0, N, length(init))
+  best <- matrix(0, N, length(init))
+  omega[1, ] <- log(init) + log_E[1, ]
+  for (n in 2:N) {
+    scores <- omega[n - 1, ] + log(A)
+    best[n, ] <- apply(scores, 2, which.max)
+    omega[n, ] <- apply(scores, 2, max) + log_E[n, ]
+  }
+  z <- numeric(N)
+  z[N] <- which.max(omega[N, ])
+  for (n in (N - 1):1) z[n] <- best[n + 1, z[n + 1]]
+  rownames(A)[z]
+}
+
+fw <- forward(rolls$roll, init, A, B)
+rolls <- rolls |>
+  mutate(p_loaded = (fw$alpha * backward(roll, A, B, fw$c))[, 2],
+         viterbi = viterbi(roll, init, A, B))
+
+hmm <- initHMM(States = c("Fair", "Loaded"), Symbols = 1:6,
+               startProbs = init, transProbs = A, emissionProbs = B)
+
+sum(rolls$viterbi != HMM::viterbi(hmm, rolls$roll))
+```
+
+###
+
+The two paths match on all 300 rolls. There are $2^{300}$, about $2 \times 10^{90}$, possible paths, but at each roll the algorithm keeps only the best path into each of the $K$ states, so its cost grows like $K^2 N$, and because it adds logarithms instead of multiplying probabilities it needs no scaling.
+
+### Exercise 10
+
+Keep everything, but replace the count with a table of the share of rolls on which each of three methods names the right die. The first reads each roll on its own, calling a six loaded and anything else fair. The second takes the more probable die according to `p_loaded`. The third is the `viterbi` path. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: hidden-markov-models-10
+#| echo: false
+learnr2::question(
+  "Keep everything, but replace the count with a table of the share of rolls on which each of three methods names the right die. The first reads each roll on its own, calling a six loaded and anything else fair. The second takes the more probable die according to p_loaded. The third is the viterbi path. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: hidden-markov-models-10-answer
+#| echo: true
+forward <- function(x, init, A, B) {
+  N <- length(x)
+  E <- t(B[, x])
+  alpha <- matrix(0, N, length(init))
+  c <- numeric(N)
+  a <- init * E[1, ]
+  for (n in 1:N) {
+    if (n > 1) a <- (alpha[n - 1, ] %*% A) * E[n, ]
+    c[n] <- sum(a)
+    alpha[n, ] <- a / c[n]
+  }
+  list(alpha = alpha, c = c)
+}
+
+backward <- function(x, A, B, c) {
+  N <- length(x)
+  E <- t(B[, x])
+  beta <- matrix(1, N, nrow(A))
+  for (n in (N - 1):1) {
+    beta[n, ] <- A %*% (E[n + 1, ] * beta[n + 1, ]) / c[n + 1]
+  }
+  beta
+}
+
+viterbi <- function(x, init, A, B) {
+  N <- length(x)
+  log_E <- log(t(B[, x]))
+  omega <- matrix(0, N, length(init))
+  best <- matrix(0, N, length(init))
+  omega[1, ] <- log(init) + log_E[1, ]
+  for (n in 2:N) {
+    scores <- omega[n - 1, ] + log(A)
+    best[n, ] <- apply(scores, 2, which.max)
+    omega[n, ] <- apply(scores, 2, max) + log_E[n, ]
+  }
+  z <- numeric(N)
+  z[N] <- which.max(omega[N, ])
+  for (n in (N - 1):1) z[n] <- best[n + 1, z[n + 1]]
+  rownames(A)[z]
+}
+
+fw <- forward(rolls$roll, init, A, B)
+rolls <- rolls |>
+  mutate(p_loaded = (fw$alpha * backward(roll, A, B, fw$c))[, 2],
+         viterbi = viterbi(roll, init, A, B))
+
+hmm <- initHMM(States = c("Fair", "Loaded"), Symbols = 1:6,
+               startProbs = init, transProbs = A, emissionProbs = B)
+
+rolls |>
+  summarize(one_roll = mean(if_else(roll == 6, "Loaded", "Fair") == state),
+            posterior = mean(if_else(p_loaded > 0.5, "Loaded", "Fair") == state),
+            viterbi = mean(viterbi == state))
+```
+
+###
+
+Reading each roll on its own is what a mixture model that ignores the order would do, and it names the right die 71.3% of the time, while letting each roll borrow strength from its neighbours raises that to 79.7%. The Viterbi path scores lower, 74.0%, because it maximizes the probability of the whole sequence, while picking the likelier die at each roll maximizes the expected number of rolls named correctly.
+
+### Exercise 11
+
+Add a new chunk that plots `p_loaded` against `n` as a line, with the background of each roll shaded by the die that was really in use. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: hidden-markov-models-11
+#| echo: false
+learnr2::question(
+  "Add a new chunk that plots p_loaded against n as a line, with the background of each roll shaded by the die that was really in use. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: hidden-markov-models-11-answer
+#| echo: true
+#| fig-alt: "Line chart of the posterior probability of the loaded die, from 0 to 1, against roll number from 1 to 300, over a background shaded by the die really in use. The line rises high during the longer loaded stretches and stays low through most of the fair ones."
+rolls |>
+  ggplot(aes(x = n)) +
+  geom_tile(aes(y = 0.5, height = 1, fill = state), alpha = 0.3) +
+  geom_line(aes(y = p_loaded))
+```
+
+###
+
+The line climbs in the long loaded stretches near rolls 70 to 95, 147 to 186, and 226 to 265, but the short loaded runs at rolls 1 to 3, 56 to 60, and 106 to 109 never push it past 50%. Between 147 and 186 it also stays above 50% for 11 of the 13 fair rolls that separate three loaded runs, since a few ordinary rolls cannot outweigh the many sixes around them.
+
+### Exercise 12
+
+Improve the plot. Add a dashed horizontal line at 0.5, show the y-axis as percentages, put the legend below the plot, and give it a minimal theme. Add a title, axis labels, a legend title, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: hidden-markov-models-12
+#| echo: false
+learnr2::question(
+  "Improve the plot. Add a dashed horizontal line at 0.5, show the y-axis as percentages, put the legend below the plot, and give it a minimal theme. Add a title, axis labels, a legend title, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: hidden-markov-models-12-answer
+#| echo: true
+#| fig-alt: "Line chart of the posterior probability that the loaded die is in use, against roll number from 1 to 300, over a background shaded by the die really in use, with a dashed line at 50%. The probability rises above 50% in the long loaded stretches but stays below it for most short ones."
+rolls |>
+  ggplot(aes(x = n)) +
+  geom_tile(aes(y = 0.5, height = 1, fill = state), alpha = 0.3) +
+  geom_line(aes(y = p_loaded)) +
+  geom_hline(yintercept = 0.5, linetype = "dashed") +
+  scale_y_continuous(labels = scales::label_percent()) +
+  theme_minimal() +
+  theme(legend.position = "bottom") +
+  labs(
+    title = "Probability That the Loaded Die Is in Use, Roll by Roll",
+    subtitle = "The forward-backward algorithm finds the long loaded stretches\nbut misses most of the short ones",
+    x = "Roll",
+    y = "Probability of the loaded die",
+    fill = "Die really in use",
+    caption = "Source: 300 simulated rolls of a fair and a loaded die, seed 1"
+  )
+```
+
+###
+
+Runs of six rolls or fewer hold only 33 of the 300 rolls, but 26 of the 61 rolls that the posterior misreads, because a model that expects each die to stay for 10 or 20 rolls treats a brief switch as noise. The book's handwriting example runs the other way, using a *left-to-right* hidden Markov model whose states can only move forward, the shape most speech and handwriting recognizers take.
+
+### Exercise 13
+
+Commit `analysis.qmd` with the message below, and push.
+
+```default
+Decode the casino's dice with a hidden Markov model
+```
+
+In the bash Terminal, run `git log --oneline -3`. CP/CR.
+
+```{r}
+#| label: hidden-markov-models-13
+#| echo: false
+learnr2::question(
+  "Commit analysis.qmd with the message below, and push. Decode the casino's dice with a hidden Markov model In the bash Terminal, run git log --oneline -3. CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+5d2c8e1 (HEAD -> main, origin/main) Decode the casino's dice with a hidden Markov model
+a47f0b3 Create analysis.qmd
+9c13e72 Initial commit
+```
+
+###
+
+The forward pass alone also predicts the next roll: the $K$ numbers of $\widehat{\alpha}(z_N)$ summarize everything the rolls so far say, and pushing them one step through $\mathbf{A}$ and $\mathbf{B}$ gives $p(x_{N+1} \mid \mathbf{X})$ (the book's (13.44)). A system can keep updating that forecast forever with a fixed amount of memory, which is what real-time uses such as financial forecasting need.
+
+## Linear dynamical systems
+
+A *linear dynamical system* has the same chain of hidden states, but each state is a continuous number and every distribution is Gaussian. The forward pass becomes the *Kalman filter* and the backward pass the *Kalman smoother*.
+
+### Exercise 1
+
+Start a new chunk. Set the seed to 1 and make `walk`, a tibble with 100 rows and three columns. `n` is the step, from 1 to 100, `z` is a random walk, the running sum of 100 draws from a standard Gaussian, and `x` is a noisy measurement of `z`, made by adding Gaussian noise with standard deviation 3. Print `walk`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: linear-dynamical-systems-1
+#| echo: false
+learnr2::question(
+  "Start a new chunk. Set the seed to 1 and make walk, a tibble with 100 rows and three columns. n is the step, from 1 to 100, z is a random walk, the running sum of 100 draws from a standard Gaussian, and x is a noisy measurement of z, made by adding Gaussian noise with standard deviation 3. Print walk. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: linear-dynamical-systems-1-answer
+#| echo: true
+set.seed(1)
+walk <- tibble(n = 1:100,
+               z = cumsum(rnorm(100)),
+               x = z + rnorm(100, sd = 3))
+
+walk
+```
+
+###
+
+This is the book's model, $z_n = A z_{n-1} + w_n$ and $x_n = C z_n + v_n$ (its (13.78) and (13.79)), with $A = C = 1$, a transition variance $\Gamma = 1$, and a measurement variance $\Sigma = 9$. The first state is itself a draw from a Gaussian with mean $\mu_0 = 0$ and variance $V_0 = 1$, and the noise is large enough that at step 6 the measurement, 5.13, sits 5.3 above the true value.
+
+### Exercise 2
+
+For this model, the Kalman filter keeps the mean $\mu_n$ and variance $V_n$ of $z_n$ given the measurements up to step $n$. At each step, the prediction from the step before has mean $\mu_{n-1}$ and variance $P_{n-1} = V_{n-1} + \Gamma$, and the *Kalman gain* $K_n = P_{n-1} / (P_{n-1} + \Sigma)$ sets how far the new measurement moves it: $\mu_n = \mu_{n-1} + K_n (x_n - \mu_{n-1})$ and $V_n = (1 - K_n) P_{n-1}$ (the book's (13.88) to (13.92), with $A = C = 1$). The first step uses $\mu_0$ and $V_0$ in place of the prediction.
+
+Add a new chunk with a function, `kalman_filter()`, that takes the measurements `x`, `Gamma`, `Sigma`, `mu0`, and `V0`, and returns a list with the vectors `mu` and `V` and the log-likelihood, `loglik`, the sum over $n$ of $\ln c_n$, where $c_n$ is the Gaussian density of $x_n$ with mean $\mu_{n-1}$ and variance $P_{n-1} + \Sigma$ (the book's (13.91)). Below it, make a table of the root-mean-square error, measured against `z`, of the raw measurements and of the filter's means for `walk`, using the values of $\Gamma$, $\Sigma$, $\mu_0$, and $V_0$ that made the data. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: linear-dynamical-systems-2
+#| echo: false
+learnr2::question(
+  "For this model, the Kalman filter keeps the mean mu_n and variance V_n of z_n given the measurements up to step n. At each step, the prediction from the step before has mean mu_(n-1) and variance P_(n-1) = V_(n-1) + Gamma, and the Kalman gain K_n = P_(n-1) / (P_(n-1) + Sigma) sets how far the new measurement moves it: mu_n = mu_(n-1) + K_n (x_n - mu_(n-1)) and V_n = (1 - K_n) P_(n-1) (the book's (13.88) to (13.92), with A = C = 1). The first step uses mu_0 and V_0 in place of the prediction. Add a new chunk with a function, kalman_filter(), that takes the measurements x, Gamma, Sigma, mu0, and V0, and returns a list with the vectors mu and V and the log-likelihood, loglik, the sum over n of ln c_n, where c_n is the Gaussian density of x_n with mean mu_(n-1) and variance P_(n-1) + Sigma (the book's (13.91)). Below it, make a table of the root-mean-square error, measured against z, of the raw measurements and of the filter's means for walk, using the values of Gamma, Sigma, mu_0, and V_0 that made the data. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: linear-dynamical-systems-2-answer
+#| echo: true
+kalman_filter <- function(x, Gamma, Sigma, mu0, V0) {
+  N <- length(x)
+  mu <- numeric(N)
+  V <- numeric(N)
+  loglik <- 0
+  m <- mu0
+  P <- V0
+  for (n in 1:N) {
+    K <- P / (P + Sigma)
+    mu[n] <- m + K * (x[n] - m)
+    V[n] <- (1 - K) * P
+    loglik <- loglik + dnorm(x[n], m, sqrt(P + Sigma), log = TRUE)
+    m <- mu[n]
+    P <- V[n] + Gamma
+  }
+  list(mu = mu, V = V, loglik = loglik)
+}
+
+walk |>
+  mutate(filtered = kalman_filter(x, Gamma = 1, Sigma = 9, mu0 = 0, V0 = 1)$mu) |>
+  summarize(raw = sqrt(mean((x - z)^2)),
+            filtered = sqrt(mean((filtered - z)^2)))
+```
+
+###
+
+The filter cuts the error from 2.86 to 1.53, nearly in half, using only measurements already made, which is why it runs inside so many real-time tracking systems. Within about ten steps $V_n$ settles at 2.54, so the gain settles at 0.28: each new measurement then pulls the estimate 28% of the way toward itself.
+
+### Exercise 3
+
+The chapter opens its case for the Kalman filter with a simpler idea: estimate $z_n$ by averaging the last few measurements, a long window when the noise is large and a short one when $z$ moves fast.
+
+Keep `kalman_filter()`. Replace the table with one that shows, for windows of $L$ = 1, 2, 3, 5, 8, 10, 15, and 20 measurements, the root-mean-square error against `z` of the average of the last $L$ measurements, leaving out the first $L - 1$ steps, which have too few measurements to average. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: linear-dynamical-systems-3
+#| echo: false
+learnr2::question(
+  "The chapter opens its case for the Kalman filter with a simpler idea: estimate z_n by averaging the last few measurements, a long window when the noise is large and a short one when z moves fast. Keep kalman_filter(). Replace the table with one that shows, for windows of L = 1, 2, 3, 5, 8, 10, 15, and 20 measurements, the root-mean-square error against z of the average of the last L measurements, leaving out the first L - 1 steps, which have too few measurements to average. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: linear-dynamical-systems-3-answer
+#| echo: true
+kalman_filter <- function(x, Gamma, Sigma, mu0, V0) {
+  N <- length(x)
+  mu <- numeric(N)
+  V <- numeric(N)
+  loglik <- 0
+  m <- mu0
+  P <- V0
+  for (n in 1:N) {
+    K <- P / (P + Sigma)
+    mu[n] <- m + K * (x[n] - m)
+    V[n] <- (1 - K) * P
+    loglik <- loglik + dnorm(x[n], m, sqrt(P + Sigma), log = TRUE)
+    m <- mu[n]
+    P <- V[n] + Gamma
+  }
+  list(mu = mu, V = V, loglik = loglik)
+}
+
+tibble(L = c(1, 2, 3, 5, 8, 10, 15, 20)) |>
+  mutate(rms = map_dbl(L, \(L) {
+    average <- stats::filter(walk$x, rep(1 / L, L), sides = 1)
+    sqrt(mean((average - walk$z)^2, na.rm = TRUE))
+  }))
+```
+
+###
+
+The best window, five measurements, has an error of 1.71, worse than the filter's 1.53, and windows that are too short keep the noise while windows that are too long lag behind the walk. Once its gain settles, the filter is itself a weighted average of all past measurements, with weights that shrink by a factor of $1 - K = 0.72$ for each step back, the weighting the model says is best.
+
+### Exercise 4
+
+The Kalman smoother adds the measurements after step $n$. Working back from the last step, where the smoother's mean $\widehat{\mu}_N$ and variance $\widehat{V}_N$ equal the filter's, it sets $J_n = V_n / P_n$, with $P_n = V_n + \Gamma$, and then $\widehat{\mu}_n = \mu_n + J_n (\widehat{\mu}_{n+1} - \mu_n)$ and $\widehat{V}_n = V_n + J_n^2 (\widehat{V}_{n+1} - P_n)$ (the book's (13.100) to (13.102), with $A = 1$).
+
+Keep `kalman_filter()`. Add a function, `kalman_smoother()`, that takes the filter's `mu` and `V` and `Gamma`, and returns a list with the vectors `mu` and `V`. Replace the table with one that shows the root-mean-square error against `z` of the raw measurements, the filter's means, and the smoother's means. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: linear-dynamical-systems-4
+#| echo: false
+learnr2::question(
+  "The Kalman smoother adds the measurements after step n. Working back from the last step, where the smoother's mean mu-hat_N and variance V-hat_N equal the filter's, it sets J_n = V_n / P_n, with P_n = V_n + Gamma, and then mu-hat_n = mu_n + J_n (mu-hat_(n+1) - mu_n) and V-hat_n = V_n + J_n^2 (V-hat_(n+1) - P_n) (the book's (13.100) to (13.102), with A = 1). Keep kalman_filter(). Add a function, kalman_smoother(), that takes the filter's mu and V and Gamma, and returns a list with the vectors mu and V. Replace the table with one that shows the root-mean-square error against z of the raw measurements, the filter's means, and the smoother's means. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: linear-dynamical-systems-4-answer
+#| echo: true
+kalman_filter <- function(x, Gamma, Sigma, mu0, V0) {
+  N <- length(x)
+  mu <- numeric(N)
+  V <- numeric(N)
+  loglik <- 0
+  m <- mu0
+  P <- V0
+  for (n in 1:N) {
+    K <- P / (P + Sigma)
+    mu[n] <- m + K * (x[n] - m)
+    V[n] <- (1 - K) * P
+    loglik <- loglik + dnorm(x[n], m, sqrt(P + Sigma), log = TRUE)
+    m <- mu[n]
+    P <- V[n] + Gamma
+  }
+  list(mu = mu, V = V, loglik = loglik)
+}
+
+kalman_smoother <- function(mu, V, Gamma) {
+  N <- length(mu)
+  mu_hat <- mu
+  V_hat <- V
+  for (n in (N - 1):1) {
+    P <- V[n] + Gamma
+    J <- V[n] / P
+    mu_hat[n] <- mu[n] + J * (mu_hat[n + 1] - mu[n])
+    V_hat[n] <- V[n] + J^2 * (V_hat[n + 1] - P)
+  }
+  list(mu = mu_hat, V = V_hat)
+}
+
+kf <- kalman_filter(walk$x, Gamma = 1, Sigma = 9, mu0 = 0, V0 = 1)
+
+walk |>
+  mutate(filtered = kf$mu,
+         smoothed = kalman_smoother(kf$mu, kf$V, Gamma = 1)$mu) |>
+  summarize(across(c(x, filtered, smoothed),
+                   \(estimate) sqrt(mean((estimate - z)^2))))
+```
+
+###
+
+Using the later measurements cuts the error again, from 1.53 to 1.15, which is no help in real time but is what you want when the whole series is in hand. The smoother's variance is 1.48 at step 50, against the filter's 2.54, and the two match at step 100, where there is no future to use.
+
+### Exercise 5
+
+Start a new chunk. Make `nile`, a tibble with two columns: `year`, from 1871 to 1970, and `flow`, the values of R's `Nile` data set. Print `nile`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: linear-dynamical-systems-5
+#| echo: false
+learnr2::question(
+  "Start a new chunk. Make nile, a tibble with two columns: year, from 1871 to 1970, and flow, the values of R's Nile data set. Print nile. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: linear-dynamical-systems-5-answer
+#| echo: true
+nile <- tibble(year = 1871:1970, flow = as.numeric(Nile))
+
+nile
+```
+
+###
+
+R's help page describes the data as "measurements of the annual flow of the river Nile at Aswan (formerly 'Assuan'), 1871–1970, in 10^8 m^3, 'with apparent changepoint near 1898'". The flow of 1,120 in 1871 is 112 billion cubic meters of water in a year.
+
+### Exercise 6
+
+Treat the Nile's flow as a noisy measurement of a hidden level, with $A = C = 1$ as for the walk.
+
+Keep the code that makes `nile`. Replace the line that prints it with code that runs `kalman_filter()` on the flows with $\Gamma = 0$, so that the level never changes, $\Sigma = 15{,}000$, $\mu_0$ equal to the first year's flow, and $V_0 = 10^7$, and makes a table that shows, for 1880, 1920, and 1970, the filter's mean and the mean of all the flows up to that year. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: linear-dynamical-systems-6
+#| echo: false
+learnr2::question(
+  "Treat the Nile's flow as a noisy measurement of a hidden level, with A = C = 1 as for the walk. Keep the code that makes nile. Replace the line that prints it with code that runs kalman_filter() on the flows with Gamma = 0, so that the level never changes, Sigma = 15,000, mu_0 equal to the first year's flow, and V_0 = 10^7, and makes a table that shows, for 1880, 1920, and 1970, the filter's mean and the mean of all the flows up to that year. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: linear-dynamical-systems-6-answer
+#| echo: true
+nile <- tibble(year = 1871:1970, flow = as.numeric(Nile))
+
+nile |>
+  mutate(filtered = kalman_filter(flow, Gamma = 0, Sigma = 15000,
+                                  mu0 = flow[1], V0 = 1e7)$mu,
+         running_mean = cummean(flow)) |>
+  filter(year %in% c(1880, 1920, 1970))
+```
+
+###
+
+When the level cannot move, the filter's mean is the average of every measurement so far, to within 0.02 in every year, as the book's argument for a constant state predicts. A level that never moves cannot follow the drop after 1898, though, so $\Gamma$ decides how quickly the filter forgets old measurements, and the data can choose it.
+
+### Exercise 7
+
+`StructTS()`, from the **stats** package, fits this *local level* model by maximum likelihood, estimating $\Gamma$, which it calls `level`, and $\Sigma$, which it calls `epsilon`.
+
+Keep the code that makes `nile`. Replace the table with code that fits the model to `Nile` with `StructTS()`, saved as `fit`, and prints its two estimated variances. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: linear-dynamical-systems-7
+#| echo: false
+learnr2::question(
+  "StructTS(), from the stats package, fits this local level model by maximum likelihood, estimating Gamma, which it calls level, and Sigma, which it calls epsilon. Keep the code that makes nile. Replace the table with code that fits the model to Nile with StructTS(), saved as fit, and prints its two estimated variances. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: linear-dynamical-systems-7-answer
+#| echo: true
+nile <- tibble(year = 1871:1970, flow = as.numeric(Nile))
+
+fit <- StructTS(Nile, type = "level")
+
+fit$coef
+```
+
+###
+
+The measurement variance, 15,099, is about ten times the variance of the level's yearly change, 1,469, so a single year's flow says little about the level and the filter should average over several years. `StructTS()` maximizes the likelihood directly with a general-purpose optimizer, while the book learns the parameters of a linear dynamical system with EM, whose M step has closed forms such as its (13.113) to (13.116).
+
+### Exercise 8
+
+Keep the code that makes `nile` and `fit`. Replace the line that prints the variances with code that finds them yourself: use `optim()` to minimize the negative of the `loglik` from `kalman_filter()` over $\Gamma$ and $\Sigma$, keeping both at zero or above, starting from 1,000 and 10,000, with $\mu_0$ equal to the first year's flow and $V_0 = 10^7$. Print the two variances it finds. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: linear-dynamical-systems-8
+#| echo: false
+learnr2::question(
+  "Keep the code that makes nile and fit. Replace the line that prints the variances with code that finds them yourself: use optim() to minimize the negative of the loglik from kalman_filter() over Gamma and Sigma, keeping both at zero or above, starting from 1,000 and 10,000, with mu_0 equal to the first year's flow and V_0 = 10^7. Print the two variances it finds. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: linear-dynamical-systems-8-answer
+#| echo: true
+nile <- tibble(year = 1871:1970, flow = as.numeric(Nile))
+
+fit <- StructTS(Nile, type = "level")
+
+optim(c(1000, 10000),
+      \(v) -kalman_filter(nile$flow, Gamma = v[1], Sigma = v[2],
+                          mu0 = nile$flow[1], V0 = 1e7)$loglik,
+      method = "L-BFGS-B", lower = c(0, 0))$par
+```
+
+###
+
+Your estimates, 1,469 and 15,099, match `StructTS()`'s to the nearest whole number. The filter's $c_n$ are the likelihood of the book's (13.63), so one forward pass scores any choice of $\Gamma$ and $\Sigma$, and an optimizer can search for the best.
+
+### Exercise 9
+
+Keep the code that makes `nile` and `fit`. Replace the rest with code that runs `kalman_filter()` and `kalman_smoother()` on the flows with `fit`'s two variances, $\mu_0$ equal to the first year's flow, and $V_0 = 10^7$. Show the largest absolute difference between your filter's means and `fitted(fit)`, and between your smoother's means and `tsSmooth(fit)`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: linear-dynamical-systems-9
+#| echo: false
+learnr2::question(
+  "Keep the code that makes nile and fit. Replace the rest with code that runs kalman_filter() and kalman_smoother() on the flows with fit's two variances, mu_0 equal to the first year's flow, and V_0 = 10^7. Show the largest absolute difference between your filter's means and fitted(fit), and between your smoother's means and tsSmooth(fit). Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: linear-dynamical-systems-9-answer
+#| echo: true
+nile <- tibble(year = 1871:1970, flow = as.numeric(Nile))
+
+fit <- StructTS(Nile, type = "level")
+
+kf <- kalman_filter(nile$flow, Gamma = fit$coef[["level"]],
+                    Sigma = fit$coef[["epsilon"]],
+                    mu0 = nile$flow[1], V0 = 1e7)
+ks <- kalman_smoother(kf$mu, kf$V, Gamma = fit$coef[["level"]])
+
+tibble(filtered = max(abs(kf$mu - fitted(fit))),
+       smoothed = max(abs(ks$mu - tsSmooth(fit))))
+```
+
+###
+
+The largest differences, 0.014 and 0.003, are tiny next to flows near 1,000, and they come from the start: `StructTS()` begins with a variance of 10,000 times the variance of the flows, about $2.9 \times 10^8$, where you used $10^7$. Start your filter from that variance plus $\Gamma$ and the differences shrink to rounding error, so both carry out the same recursions.
+
+### Exercise 10
+
+Keep the code that makes `nile`, `fit`, `kf`, and `ks`. Replace the table with code that makes `nile_fit`, which adds to `nile` the filter's means, `filtered`, the smoother's means, `smoothed`, and the smoother's standard deviations, `sd`. Print the rows of `nile_fit` for 1894 to 1904. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: linear-dynamical-systems-10
+#| echo: false
+learnr2::question(
+  "Keep the code that makes nile, fit, kf, and ks. Replace the table with code that makes nile_fit, which adds to nile the filter's means, filtered, the smoother's means, smoothed, and the smoother's standard deviations, sd. Print the rows of nile_fit for 1894 to 1904. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: linear-dynamical-systems-10-answer
+#| echo: true
+nile <- tibble(year = 1871:1970, flow = as.numeric(Nile))
+
+fit <- StructTS(Nile, type = "level")
+
+kf <- kalman_filter(nile$flow, Gamma = fit$coef[["level"]],
+                    Sigma = fit$coef[["epsilon"]],
+                    mu0 = nile$flow[1], V0 = 1e7)
+ks <- kalman_smoother(kf$mu, kf$V, Gamma = fit$coef[["level"]])
+
+nile_fit <- nile |>
+  mutate(filtered = kf$mu, smoothed = ks$mu, sd = sqrt(ks$V))
+
+nile_fit |>
+  filter(year >= 1894, year <= 1904)
+```
+
+###
+
+The smoothed level stands at 1,115 in 1894 and is already down to 1,000 by 1898, the last high-flow year, because it knows the low flows that follow. The filter, which sees only the past, still stands at 1,133 in 1898 and does not fall below 900 until 1902.
+
+### Exercise 11
+
+Below the code that makes `nile_fit`, replace the rows with a plot of the yearly flows as points, with the filter's and the smoother's means as two colored lines. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: linear-dynamical-systems-11
+#| echo: false
+learnr2::question(
+  "Below the code that makes nile_fit, replace the rows with a plot of the yearly flows as points, with the filter's and the smoother's means as two colored lines. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: linear-dynamical-systems-11-answer
+#| echo: true
+#| fig-alt: "Scatterplot of the Nile's yearly flow from 1871 to 1970, with two colored lines for the filter's and the smoother's estimates of the level. Both lines step down around 1900, and the filtered line drops later than the smoothed one."
+nile <- tibble(year = 1871:1970, flow = as.numeric(Nile))
+
+fit <- StructTS(Nile, type = "level")
+
+kf <- kalman_filter(nile$flow, Gamma = fit$coef[["level"]],
+                    Sigma = fit$coef[["epsilon"]],
+                    mu0 = nile$flow[1], V0 = 1e7)
+ks <- kalman_smoother(kf$mu, kf$V, Gamma = fit$coef[["level"]])
+
+nile_fit <- nile |>
+  mutate(filtered = kf$mu, smoothed = ks$mu, sd = sqrt(ks$V))
+
+nile_fit |>
+  pivot_longer(c(filtered, smoothed), names_to = "estimate",
+               values_to = "level") |>
+  ggplot(aes(x = year)) +
+  geom_point(aes(y = flow)) +
+  geom_line(aes(y = level, color = estimate))
+```
+
+###
+
+Both estimates step down from about 1,100 to about 850 around 1900, and the filtered line, always a step behind, drops later. The mean flow is 1,098 before 1899 and 850 from 1899 on, so a level that wanders a little each year captures a change that a single constant cannot.
+
+### Exercise 12
+
+Improve the plot. Add a shaded band from two standard deviations below the smoothed level to two above it, give it a minimal theme, and put the legend below the plot. Add a title, axis labels with units, a legend title, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: linear-dynamical-systems-12
+#| echo: false
+learnr2::question(
+  "Improve the plot. Add a shaded band from two standard deviations below the smoothed level to two above it, give it a minimal theme, and put the legend below the plot. Add a title, axis labels with units, a legend title, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: linear-dynamical-systems-12-answer
+#| echo: true
+#| fig-alt: "Scatterplot of the Nile's yearly flow from 1871 to 1970, in 100 million cubic meters, with lines for the filtered and smoothed level and a grey band two standard deviations either side of the smoothed level. The level falls from about 1,100 to about 850 around 1899, and the smoothed line turns down a few years before the filtered one."
+nile <- tibble(year = 1871:1970, flow = as.numeric(Nile))
+
+fit <- StructTS(Nile, type = "level")
+
+kf <- kalman_filter(nile$flow, Gamma = fit$coef[["level"]],
+                    Sigma = fit$coef[["epsilon"]],
+                    mu0 = nile$flow[1], V0 = 1e7)
+ks <- kalman_smoother(kf$mu, kf$V, Gamma = fit$coef[["level"]])
+
+nile_fit <- nile |>
+  mutate(filtered = kf$mu, smoothed = ks$mu, sd = sqrt(ks$V))
+
+nile_fit |>
+  pivot_longer(c(filtered, smoothed), names_to = "estimate",
+               values_to = "level") |>
+  ggplot(aes(x = year)) +
+  geom_ribbon(aes(ymin = smoothed - 2 * sd, ymax = smoothed + 2 * sd),
+              data = nile_fit, fill = "grey85") +
+  geom_point(aes(y = flow)) +
+  geom_line(aes(y = level, color = estimate)) +
+  scale_color_discrete(labels = c("Filtered", "Smoothed")) +
+  theme_minimal() +
+  theme(legend.position = "bottom") +
+  labs(
+    title = "Annual Flow of the Nile at Aswan, with Its Estimated Level",
+    subtitle = "The level falls from about 1,100 to about 850 around 1899, and the smoother,\nwhich sees later years, turns down a few years before the filter",
+    x = "Year",
+    y = "Flow (100 million cubic meters)",
+    color = "Estimate of the level",
+    caption = "Source: R's Nile data, 1871-1970"
+  )
+```
+
+###
+
+The smoother's standard deviation is 48.2 through most of the series but 63.5 at each end, where it has data on one side only, so the band flares out in 1871 and 1970. A local level model spreads a sudden drop over several years, since it expects only small changes each year, and a *switching state space model* that pairs a hidden Markov chain with linear dynamical systems is one way to let a level jump.
+
+## Summary
+
+This tutorial covered Chapter 13: Sequential Data from [*Pattern Recognition and Machine Learning*](https://www.microsoft.com/en-us/research/people/cmbishop/prml-book/) by Christopher M. Bishop. You simulated a casino that now and then swapped a fair die for a loaded one, wrote the forward-backward and Viterbi algorithms that worked out from the rolls alone when the loaded die was in play, and then wrote the Kalman filter and smoother that tracked a noisy random walk and the shifting level of the river Nile.
+
+For more on hidden Markov models, read [*A tutorial on hidden Markov models and selected applications in speech recognition*](https://doi.org/10.1109/5.18626) by Lawrence Rabiner, which the chapter cites for the forward-backward algorithm. For the dishonest casino and hidden Markov models of DNA and proteins, read Chapter 3 of [*Biological Sequence Analysis*](https://doi.org/10.1017/CBO9780511790492) by Richard Durbin, Sean Eddy, Anders Krogh, and Graeme Mitchison, which the chapter also cites.
+
+### Exercise 1
+
+Render one last time. Your page should show your two plots. Commit and push.
+
+Open your repo on GitHub, click `analysis.qmd`, and paste the URL of that page below.
+
+```{r}
+#| label: summary-1
+#| echo: false
+learnr2::question(
+  "Render one last time. Your page should show your two plots. Commit and push. Open your repo on GitHub, click analysis.qmd, and paste the URL of that page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://github.com/your-github-username/sequential-data/blob/main/analysis.qmd
+```
+
+###
+
+The hidden Markov model has many variants, each a different graph. An *autoregressive* hidden Markov model lets each observation depend on earlier observations as well as on its hidden state, an *input-output* model lets an observed input sequence steer the hidden states, and a *factorial* model runs several hidden chains at once, which makes the exact E step grow exponentially with the number of chains.
+
+### Exercise 2
+
+Publish your analysis to GitHub Pages. In a bash Terminal, run:
+
+```bash
+quarto publish gh-pages analysis.qmd
+```
+
+Paste the URL of your published page below.
+
+```{r}
+#| label: summary-2
+#| echo: false
+learnr2::question(
+  "Publish your analysis to GitHub Pages. In a bash Terminal, run: quarto publish gh-pages analysis.qmd. Paste the URL of your published page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://your-github-username.github.io/sequential-data/
+```
+
+###
+
+The Kalman filter's exact answers depend on every distribution being linear and Gaussian. When they are not, the *extended Kalman filter* linearizes the model around each prediction, and the *particle filter* carries a weighted cloud of samples forward instead, resampling them at each step with the sampling-importance-resampling method of the book's Chapter 11.
+
+## Your Answers
+
+```{r}
+#| label: your-answers-1
+#| echo: false
+learnr2::question(
+  "How many minutes, approximately, did it take you to complete this
+  tutorial? For example, an hour and a half would be 90 minutes.",
+  type = "reflection_editable",
+  validate = "integer"
+)
+```
+
+```{r}
+#| label: your-answers-2
+#| echo: false
+learnr2::download_answers_button(filename_prefix = "sequential-data")
+```

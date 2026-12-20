@@ -187,6 +187,12 @@ tutorial's findings when it is pushed.
   every iteration to -384.46 (matching `Mclust()`), is at least 99% sure of 270 of
   272 eruptions, and gives the one eruption K-means calls short to the long
   cluster; left to choose, `Mclust()` picks 3 components by BIC.
+- **Chapter 13.** Dishonest casino (300 rolls, seed 1): reading each roll alone
+  names the die right 71.3% of the time, forward-backward 79.7%, Viterbi 74.0%;
+  short loaded runs hold a large share of the errors. Random walk: RMS error 2.86
+  raw, 1.71 for the best moving average, 1.53 Kalman filter, 1.15 smoother. Nile:
+  an ML fit by `optim()` matches `StructTS()`; the level falls from about 1,100 to
+  about 850 around 1899, and the smoother turns down years before the filter.
 
 ## Departures from the guide
 

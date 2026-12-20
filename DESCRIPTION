@@ -26,6 +26,7 @@ Imports:
 Suggests:
     DiceKriging,
     e1071,
+    HMM,
     kernlab,
     knitr,
     MASS,
