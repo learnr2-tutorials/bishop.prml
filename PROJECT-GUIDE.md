@@ -146,6 +146,13 @@ tutorial's findings when it is pushed.
   least squares and `lda()` find Fisher's direction exactly. Twenty easy points
   far on the correct side raise least squares and `lda()` errors from 4 to 20,
   while logistic regression stays at 4.
+- **Chapter 6.** Dual ridge regression gives the primal weights; the sigmoidal
+  kernel's Gram matrix has a negative eigenvalue. As the Gaussian kernel widens,
+  Nadaraya-Watson's test RMS rises from 0.272 to 0.516, while kernel ridge
+  regression stays near the noise floor and gives some points negative weight.
+  `MASS::mcycle`: a Gaussian process fitted by maximum likelihood (matching
+  DiceKriging's `km()`) uses one noise level, so its band is far too wide before
+  impact (28 readings, none near the band edge).
 
 ## Departures from the guide
 

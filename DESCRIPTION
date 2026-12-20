@@ -24,6 +24,7 @@ URL: https://learnr2-tutorials.github.io/bishop.prml/, https://github.com/learnr
 Imports:
     learnr2
 Suggests:
+    DiceKriging,
     knitr,
     MASS,
     quarto,

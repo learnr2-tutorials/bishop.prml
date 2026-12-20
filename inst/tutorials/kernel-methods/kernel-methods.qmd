@@ -1,0 +1,1458 @@
+---
+title: "Kernel Methods"
+subtitle: "Dual representations, valid kernels, kernel regression, and Gaussian processes."
+format: live-html
+engine: knitr
+toc: true
+toc-depth: 2
+learnr2:
+  ordering: 6
+---
+
+{{< include _extensions/r-wasm/live/_knitr.qmd >}}
+
+```{r}
+#| label: setup
+#| include: false
+library(tidyverse)
+library(DiceKriging)
+knitr::opts_chunk$set(out.width = "90%")
+```
+
+## Student Information
+
+```{r}
+#| label: student-information-1
+#| echo: false
+learnr2::student_info()
+```
+
+## Introduction
+
+This tutorial covers Chapter 6: Kernel Methods from [*Pattern Recognition and Machine Learning*](https://www.microsoft.com/en-us/research/people/cmbishop/prml-book/) by Christopher M. Bishop. You will rewrite ridge regression so that it needs nothing but a kernel, test which kernels are valid, compare kernel ridge regression with the Nadaraya-Watson smoother as the kernel widens, and then build Gaussian process regression from scratch: drawing random functions from the prior, predicting head acceleration in a simulated motorcycle crash, and choosing the kernel's parameters by maximizing the likelihood.
+
+### Exercise 1
+
+You should be doing this tutorial in a repo named `kernel-methods`. If you are not, create one and then connect to it.
+
+Create a new file, `analysis.qmd`, with the title `"Kernel Methods"` and your name as the author. In a bash Terminal, render it:
+
+```bash
+quarto render analysis.qmd
+```
+
+Open `analysis.html` with Live Server (right-click it in the Explorer → **Open with Live Server**) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to "Render" when we want you to take these steps.
+
+Create a `.gitignore` with `analysis_files` followed by a blank line. Commit and push. Use AI however you like.
+
+If `show_file()` fails, it is probably because you have not yet loaded `library(learnr2)` in the R Terminal.
+
+In the R Terminal, run `show_file(".gitignore")`. CP/CR.
+
+```{r}
+#| label: introduction-1
+#| echo: false
+learnr2::question(
+  "You should be doing this tutorial in a repo named kernel-methods. If you are not, create one and then connect to it. Create a new file, analysis.qmd, with the title \"Kernel Methods\" and your name as the author. In a bash Terminal, render it: quarto render analysis.qmd Open analysis.html with Live Server (right-click it in the Explorer → Open with Live Server) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to \"Render\" when we want you to take these steps. Create a .gitignore with analysis_files followed by a blank line. Commit and push. Use AI however you like. If show_file() fails, it is probably because you have not yet loaded library(learnr2) in the R Terminal. In the R Terminal, run show_file(\".gitignore\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_files
+```
+
+###
+
+The models of Chapters 3 to 5 boil the training data down to a parameter vector $\mathbf{w}$ and then throw the data away. Kernel methods are *memory-based* instead: like the Parzen density estimate and nearest neighbours of Chapter 2, they keep the training points and use them again for every prediction, which makes training cheap and prediction expensive.
+
+### Exercise 2
+
+Add a chunk to `analysis.qmd` that loads the **[tidyverse](https://www.tidyverse.org/)** and **[DiceKriging](https://cran.r-project.org/package=DiceKriging)**, with `#| message: false` so the startup messages stay out of the rendered page. Add `execute: echo: false` to the YAML header. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: introduction-2
+#| echo: false
+learnr2::question(
+  "Add a chunk to analysis.qmd that loads the tidyverse and DiceKriging, with #| message: false so the startup messages stay out of the rendered page. Add execute: echo: false to the YAML header. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+library(tidyverse)
+library(DiceKriging)
+```
+
+###
+
+A *kernel* is a function of two inputs that equals the inner product of their feature vectors, $k(\mathbf{x}, \mathbf{x}') = \boldsymbol{\phi}(\mathbf{x})^{\mathrm{T}} \boldsymbol{\phi}(\mathbf{x}')$ (the book's (6.1)), so it is symmetric in its arguments. A kernel that depends only on $\mathbf{x} - \mathbf{x}'$ is *stationary*, and one that depends only on the distance $\|\mathbf{x} - \mathbf{x}'\|$, like the Gaussian kernel you will use, is a *radial basis function*.
+
+## Kernel regression
+
+Ridge regression on a set of basis functions can be rewritten so that the basis functions never appear, only a kernel. You will make that switch on the book's sinusoidal data, check which kernels are allowed, and then race kernel ridge regression against the Nadaraya-Watson smoother.
+
+### Exercise 1
+
+Add a chunk with a function, `make_data()`, that takes a number of points `N` and returns a tibble with two columns: `x`, holding `N` values spaced evenly from 0 to 1, and `t`, holding $\sin(2\pi x)$ plus Gaussian noise with standard deviation 0.3. Then set the seed to 1 and use `make_data()` to make `train`, with 30 points, and then `test`, with 100 points. Print `train`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: kernel-regression-1
+#| echo: false
+learnr2::question(
+  "Add a chunk with a function, make_data(), that takes a number of points N and returns a tibble with two columns: x, holding N values spaced evenly from 0 to 1, and t, holding sin(2 pi x) plus Gaussian noise with standard deviation 0.3. Then set the seed to 1 and use make_data() to make train, with 30 points, and then test, with 100 points. Print train. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: kernel-regression-1-answer
+#| echo: true
+make_data <- function(N) {
+  tibble(x = seq(0, 1, length.out = N),
+         t = sin(2 * pi * x) + rnorm(N, sd = 0.3))
+}
+
+set.seed(1)
+train <- make_data(30)
+test <- make_data(100)
+
+train
+```
+
+###
+
+This is the recipe of Chapter 1, with 30 training points instead of 10. The book uses the same sinusoidal data to illustrate both the Nadaraya-Watson model and Gaussian process regression.
+
+### Exercise 2
+
+Ridge regression with basis functions $\boldsymbol{\phi}(x)$ chooses $\mathbf{w}$ to minimize $J(\mathbf{w}) = \frac{1}{2}\sum_{n=1}^{N} \{\mathbf{w}^{\mathrm{T}}\boldsymbol{\phi}(x_n) - t_n\}^2 + \frac{\lambda}{2}\mathbf{w}^{\mathrm{T}}\mathbf{w}$ (the book's (6.2)).
+
+Add a new chunk with a function, `phi()`, that takes a vector of inputs and returns the matrix whose columns are those inputs raised to the powers 0 through 3. Below it, find the $\mathbf{w}$ that minimizes $J(\mathbf{w})$ for `train`, with $\lambda = 0.1$, and print it. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: kernel-regression-2
+#| echo: false
+learnr2::question(
+  "Ridge regression with basis functions phi(x) chooses w to minimize J(w) = 1/2 times the sum over n of (w^T phi(x_n) - t_n)^2, plus lambda/2 times w^T w (the book's (6.2)). Add a new chunk with a function, phi(), that takes a vector of inputs and returns the matrix whose columns are those inputs raised to the powers 0 through 3. Below it, find the w that minimizes J(w) for train, with lambda = 0.1, and print it. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: kernel-regression-2-answer
+#| echo: true
+phi <- function(x) outer(x, 0:3, `^`)
+
+Phi <- phi(train$x)
+solve(t(Phi) %*% Phi + 0.1 * diag(4), t(Phi) %*% train$t)
+```
+
+###
+
+This is the *primal* solution, $\mathbf{w} = (\boldsymbol{\Phi}^{\mathrm{T}}\boldsymbol{\Phi} + \lambda \mathbf{I})^{-1}\boldsymbol{\Phi}^{\mathrm{T}}\mathbf{t}$, where the design matrix $\boldsymbol{\Phi}$ has one row per training point and one column per basis function. With four basis functions, finding it means solving a 4 by 4 system, whatever the number of points.
+
+### Exercise 3
+
+Setting the gradient of $J(\mathbf{w})$ to zero shows that the best $\mathbf{w}$ is always a weighted sum of the training points' feature vectors, $\mathbf{w} = \boldsymbol{\Phi}^{\mathrm{T}}\mathbf{a}$ (the book's (6.3)). The *dual representation* solves for the $N$ weights instead, $\mathbf{a} = (\mathbf{K} + \lambda \mathbf{I}_N)^{-1}\mathbf{t}$ (the book's (6.8)), where $\mathbf{K} = \boldsymbol{\Phi}\boldsymbol{\Phi}^{\mathrm{T}}$ is the $N \times N$ *Gram matrix*, whose entries are the kernel values $k(x_n, x_m) = \boldsymbol{\phi}(x_n)^{\mathrm{T}}\boldsymbol{\phi}(x_m)$.
+
+Keep `phi()`. Replace the rest of the chunk with code that finds $\mathbf{a}$ this way and then prints $\mathbf{w}$ found both ways, side by side. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: kernel-regression-3
+#| echo: false
+learnr2::question(
+  "Setting the gradient of J(w) to zero shows that the best w is always a weighted sum of the training points' feature vectors, w = Phi^T a (the book's (6.3)). The dual representation solves for the N weights instead, a = (K + lambda I_N)^(-1) t (the book's (6.8)), where K = Phi Phi^T is the N x N Gram matrix, whose entries are the kernel values k(x_n, x_m) = phi(x_n)^T phi(x_m). Keep phi(). Replace the rest of the chunk with code that finds a this way and then prints w found both ways, side by side. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: kernel-regression-3-answer
+#| echo: true
+phi <- function(x) outer(x, 0:3, `^`)
+
+Phi <- phi(train$x)
+K <- Phi %*% t(Phi)
+a <- solve(K + 0.1 * diag(nrow(train)), train$t)
+
+cbind(primal = solve(t(Phi) %*% Phi + 0.1 * diag(4), t(Phi) %*% train$t)[, 1],
+      dual = (t(Phi) %*% a)[, 1])
+```
+
+###
+
+The two routes give the same four coefficients, to every printed digit, but the dual one solved a 30 by 30 system to get there. Its payoff is that a prediction, $y(x) = \mathbf{k}(x)^{\mathrm{T}}(\mathbf{K} + \lambda \mathbf{I}_N)^{-1}\mathbf{t}$ (the book's (6.9)), needs only kernel values, so you can choose a kernel whose feature vectors would be too long to write down, or infinitely long.
+
+### Exercise 4
+
+A function is a valid kernel when its Gram matrix is *positive semidefinite*, with no negative eigenvalues, for every set of inputs you could choose.
+
+Keep `phi()`. Replace the rest of the chunk with a table of the smallest and the largest eigenvalue, rounded to three decimal places, of three Gram matrices for the 30 inputs in `train`: the cubic one from the last exercise, the Gaussian kernel $k(x, x') = \exp(-\|x - x'\|^2 / 2\sigma^2)$ (the book's (6.23)) with $\sigma = 0.1$, and the sigmoidal kernel $k(x, x') = \tanh(a x^{\mathrm{T}} x' + b)$ (the book's (6.37)) with $a = b = 1$. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: kernel-regression-4
+#| echo: false
+learnr2::question(
+  "A function is a valid kernel when its Gram matrix is positive semidefinite, with no negative eigenvalues, for every set of inputs you could choose. Keep phi(). Replace the rest of the chunk with a table of the smallest and the largest eigenvalue, rounded to three decimal places, of three Gram matrices for the 30 inputs in train: the cubic one from the last exercise, the Gaussian kernel k(x, x') = exp(-||x - x'||^2 / 2 sigma^2) (the book's (6.23)) with sigma = 0.1, and the sigmoidal kernel k(x, x') = tanh(a x^T x' + b) (the book's (6.37)) with a = b = 1. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: kernel-regression-4-answer
+#| echo: true
+phi <- function(x) outer(x, 0:3, `^`)
+
+tibble(kernel = c("cubic", "Gaussian", "sigmoidal"),
+       K = list(phi(train$x) %*% t(phi(train$x)),
+                exp(-outer(train$x, train$x, "-")^2 / (2 * 0.1^2)),
+                tanh(outer(train$x, train$x) + 1))) |>
+  mutate(eigenvalues = map(K, \(K) eigen(K, symmetric = TRUE)$values),
+         smallest = round(map_dbl(eigenvalues, min), 3),
+         largest = round(map_dbl(eigenvalues, max), 3)) |>
+  select(kernel, smallest, largest)
+```
+
+###
+
+Every entry of the sigmoidal Gram matrix is positive, yet it has an eigenvalue of -0.051, so it is not a valid kernel: a matrix of positive numbers need not be positive semidefinite. The cubic matrix has only four eigenvalues that are not zero, one per basis function, while the Gaussian kernel's feature vector is infinitely long, so its Gram matrix has full rank, though its smallest eigenvalues round to zero.
+
+### Exercise 5
+
+Replace the code in that chunk with two functions. The first, `k_gauss()`, takes two vectors and $\sigma$ and returns the matrix of Gaussian kernel values between every element of the first and every element of the second. The second, `krr()`, takes a tibble of training data, a vector of new inputs, $\sigma$, and $\lambda$, and returns the predictions $y(x) = \mathbf{k}(x)^{\mathrm{T}}(\mathbf{K} + \lambda \mathbf{I}_N)^{-1}\mathbf{t}$ (the book's (6.9)) for the new inputs, where $\mathbf{k}(x)$ holds the kernel values between $x$ and each training input. Below them, show the RMS error of the predictions for `test` made by `krr()` from `train`, with $\sigma = 0.1$ and $\lambda = 0.1$. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: kernel-regression-5
+#| echo: false
+learnr2::question(
+  "Replace the code in that chunk with two functions. The first, k_gauss(), takes two vectors and sigma and returns the matrix of Gaussian kernel values between every element of the first and every element of the second. The second, krr(), takes a tibble of training data, a vector of new inputs, sigma, and lambda, and returns the predictions y(x) = k(x)^T (K + lambda I_N)^(-1) t (the book's (6.9)) for the new inputs, where k(x) holds the kernel values between x and each training input. Below them, show the RMS error of the predictions for test made by krr() from train, with sigma = 0.1 and lambda = 0.1. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: kernel-regression-5-answer
+#| echo: true
+k_gauss <- function(x, z, sigma) {
+  exp(-outer(x, z, "-")^2 / (2 * sigma^2))
+}
+
+krr <- function(data, x_new, sigma, lambda) {
+  K <- k_gauss(data$x, data$x, sigma)
+  drop(k_gauss(x_new, data$x, sigma) %*%
+         solve(K + lambda * diag(nrow(data)), data$t))
+}
+
+sqrt(mean((krr(train, test$x, 0.1, 0.1) - test$t)^2))
+```
+
+###
+
+This is *kernel ridge regression*: the ridge regression of Exercise 2 with a Gaussian kernel substituted for the cubic one, a swap the book calls the *kernel trick*. Its test RMS error, 0.273, is close to the 0.255 scored by the true curve, $\sin(2\pi x)$, itself.
+
+### Exercise 6
+
+The Nadaraya-Watson model predicts $y(x) = \sum_n k(x, x_n)\, t_n$, with weights $k(x, x_n) = g(x - x_n) / \sum_m g(x - x_m)$ (the book's (6.45) and (6.46)), so the weights are positive and sum to 1.
+
+Keep both functions. Add a third, `nw()`, that takes a tibble of training data, a vector of new inputs, and $\sigma$, and returns these predictions, with $g$ a Gaussian of standard deviation $\sigma$. Replace the RMS line with a table of the test RMS errors of `krr()` and `nw()`, both fitted to `train` with $\sigma = 0.1$, and with $\lambda = 0.1$ for `krr()`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: kernel-regression-6
+#| echo: false
+learnr2::question(
+  "The Nadaraya-Watson model predicts y(x) = sum over n of k(x, x_n) t_n, with weights k(x, x_n) = g(x - x_n) / sum over m of g(x - x_m) (the book's (6.45) and (6.46)), so the weights are positive and sum to 1. Keep both functions. Add a third, nw(), that takes a tibble of training data, a vector of new inputs, and sigma, and returns these predictions, with g a Gaussian of standard deviation sigma. Replace the RMS line with a table of the test RMS errors of krr() and nw(), both fitted to train with sigma = 0.1, and with lambda = 0.1 for krr(). Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: kernel-regression-6-answer
+#| echo: true
+k_gauss <- function(x, z, sigma) {
+  exp(-outer(x, z, "-")^2 / (2 * sigma^2))
+}
+
+krr <- function(data, x_new, sigma, lambda) {
+  K <- k_gauss(data$x, data$x, sigma)
+  drop(k_gauss(x_new, data$x, sigma) %*%
+         solve(K + lambda * diag(nrow(data)), data$t))
+}
+
+nw <- function(data, x_new, sigma) {
+  G <- k_gauss(x_new, data$x, sigma)
+  drop(G %*% data$t) / rowSums(G)
+}
+
+tibble(method = c("kernel ridge", "Nadaraya-Watson"),
+       test_rms = c(sqrt(mean((krr(train, test$x, 0.1, 0.1) - test$t)^2)),
+                    sqrt(mean((nw(train, test$x, 0.1) - test$t)^2))))
+```
+
+###
+
+With the same kernel width, Nadaraya-Watson does worse, 0.301 against 0.273. The book derives it by modelling the joint density of $x$ and $t$ with a Parzen estimate, one small Gaussian per training point as in Chapter 2, and taking the mean of $t$ given $x$.
+
+### Exercise 7
+
+R's own Nadaraya-Watson smoother is `ksmooth()`, in base R's **stats** package. Its `bandwidth` argument is not $\sigma$: read its help page to learn how the two are related.
+
+Keep the three functions. Replace the table with code that shows the largest absolute difference between the predictions of `nw()` and of `ksmooth()` at the inputs in `test`, both from `train` with a Gaussian kernel of standard deviation $\sigma = 0.1$. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: kernel-regression-7
+#| echo: false
+learnr2::question(
+  "R's own Nadaraya-Watson smoother is ksmooth(), in base R's stats package. Its bandwidth argument is not sigma: read its help page to learn how the two are related. Keep the three functions. Replace the table with code that shows the largest absolute difference between the predictions of nw() and of ksmooth() at the inputs in test, both from train with a Gaussian kernel of standard deviation sigma = 0.1. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: kernel-regression-7-answer
+#| echo: true
+k_gauss <- function(x, z, sigma) {
+  exp(-outer(x, z, "-")^2 / (2 * sigma^2))
+}
+
+krr <- function(data, x_new, sigma, lambda) {
+  K <- k_gauss(data$x, data$x, sigma)
+  drop(k_gauss(x_new, data$x, sigma) %*%
+         solve(K + lambda * diag(nrow(data)), data$t))
+}
+
+nw <- function(data, x_new, sigma) {
+  G <- k_gauss(x_new, data$x, sigma)
+  drop(G %*% data$t) / rowSums(G)
+}
+
+ks <- ksmooth(train$x, train$t, kernel = "normal",
+              bandwidth = 0.1 * 4 * qnorm(0.75), x.points = test$x)
+
+max(abs(ks$y - nw(train, test$x, 0.1)))
+```
+
+###
+
+The help page says the kernels "are scaled so that their quartiles (viewed as probability densities) are at +/- 0.25*bandwidth", and a Gaussian's upper quartile is 0.674 standard deviations above its center, so the bandwidth is $4 \times 0.674\,\sigma$. The two agree to within 0.000107, not exactly, because `ksmooth()` ignores training points more than four standard deviations away.
+
+### Exercise 8
+
+Both methods predict with a weighted sum of the training targets.
+
+Keep the three functions. Replace the rest of the chunk with a table that shows, for each method, the sum, the smallest, and the largest of the 30 weights it gives the training targets when it predicts at $x = 0$, rounded to three decimal places, with $\sigma = 0.1$ and, for kernel ridge regression, $\lambda = 0.1$. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: kernel-regression-8
+#| echo: false
+learnr2::question(
+  "Both methods predict with a weighted sum of the training targets. Keep the three functions. Replace the rest of the chunk with a table that shows, for each method, the sum, the smallest, and the largest of the 30 weights it gives the training targets when it predicts at x = 0, rounded to three decimal places, with sigma = 0.1 and, for kernel ridge regression, lambda = 0.1. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: kernel-regression-8-answer
+#| echo: true
+k_gauss <- function(x, z, sigma) {
+  exp(-outer(x, z, "-")^2 / (2 * sigma^2))
+}
+
+krr <- function(data, x_new, sigma, lambda) {
+  K <- k_gauss(data$x, data$x, sigma)
+  drop(k_gauss(x_new, data$x, sigma) %*%
+         solve(K + lambda * diag(nrow(data)), data$t))
+}
+
+nw <- function(data, x_new, sigma) {
+  G <- k_gauss(x_new, data$x, sigma)
+  drop(G %*% data$t) / rowSums(G)
+}
+
+k0 <- k_gauss(0, train$x, 0.1)
+
+tibble(method = c("kernel ridge", "Nadaraya-Watson"),
+       weights = list(
+         drop(k0 %*% solve(k_gauss(train$x, train$x, 0.1) + 0.1 * diag(30))),
+         drop(k0) / sum(k0)
+       )) |>
+  mutate(sum = round(map_dbl(weights, sum), 3),
+         smallest = round(map_dbl(weights, min), 3),
+         largest = round(map_dbl(weights, max), 3)) |>
+  select(-weights)
+```
+
+###
+
+Nadaraya-Watson spreads its weight over the first few points, at most 0.242 on any one, and all of those points lie to the right of $x = 0$. Kernel ridge regression puts 0.626 on the nearest point and gives some points negative weight, down to -0.059, and its weights, the *equivalent kernel* of the book's Section 3.3.3, need not sum to 1.
+
+### Exercise 9
+
+Keep the three functions. Replace the table with a plot of the predictions of `krr()` and `nw()` from `train`, with $\sigma = 0.1$ and $\lambda = 0.1$, at 101 values of $x$ evenly spaced from 0 to 1, with one colored line for each method. Add the points of `train` and the true curve, $\sin(2\pi x)$. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: kernel-regression-9
+#| echo: false
+learnr2::question(
+  "Keep the three functions. Replace the table with a plot of the predictions of krr() and nw() from train, with sigma = 0.1 and lambda = 0.1, at 101 values of x evenly spaced from 0 to 1, with one colored line for each method. Add the points of train and the true curve, sin(2 pi x). Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: kernel-regression-9-answer
+#| echo: true
+#| fig-alt: "Line chart of the predictions of kernel ridge regression and of Nadaraya-Watson, in two colors, against x from 0 to 1, over the 30 training points and the curve sin(2 pi x). The kernel ridge line follows the sine closely, while the Nadaraya-Watson line falls short of its peak and trough and starts and ends far from the curve."
+k_gauss <- function(x, z, sigma) {
+  exp(-outer(x, z, "-")^2 / (2 * sigma^2))
+}
+
+krr <- function(data, x_new, sigma, lambda) {
+  K <- k_gauss(data$x, data$x, sigma)
+  drop(k_gauss(x_new, data$x, sigma) %*%
+         solve(K + lambda * diag(nrow(data)), data$t))
+}
+
+nw <- function(data, x_new, sigma) {
+  G <- k_gauss(x_new, data$x, sigma)
+  drop(G %*% data$t) / rowSums(G)
+}
+
+tibble(x = seq(0, 1, length.out = 101),
+       `kernel ridge` = krr(train, x, 0.1, 0.1),
+       `Nadaraya-Watson` = nw(train, x, 0.1)) |>
+  pivot_longer(-x, names_to = "method", values_to = "y") |>
+  ggplot(aes(x = x, y = y)) +
+  geom_point(data = train, aes(y = t)) +
+  geom_function(fun = \(x) sin(2 * pi * x)) +
+  geom_line(aes(color = method))
+```
+
+###
+
+At $x = 0$ the true curve is 0, kernel ridge regression predicts -0.100, and Nadaraya-Watson predicts 0.374, because a weighted average of points that all lie to the right is pulled toward their rising targets. A weighted average with positive weights also cannot reach the top of a peak, so Nadaraya-Watson reaches only 0.915 at $x = 0.25$, where the sine reaches 1.
+
+### Exercise 10
+
+Keep the three functions. Replace the plot with code that makes `results`: the test RMS error of `krr()`, with $\lambda = 0.1$, and of `nw()`, both from `train`, for $\sigma$ from 0.025 to 0.3 in steps of 0.025, with one row per method and value of $\sigma$. Print `results`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: kernel-regression-10
+#| echo: false
+learnr2::question(
+  "Keep the three functions. Replace the plot with code that makes results: the test RMS error of krr(), with lambda = 0.1, and of nw(), both from train, for sigma from 0.025 to 0.3 in steps of 0.025, with one row per method and value of sigma. Print results. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: kernel-regression-10-answer
+#| echo: true
+k_gauss <- function(x, z, sigma) {
+  exp(-outer(x, z, "-")^2 / (2 * sigma^2))
+}
+
+krr <- function(data, x_new, sigma, lambda) {
+  K <- k_gauss(data$x, data$x, sigma)
+  drop(k_gauss(x_new, data$x, sigma) %*%
+         solve(K + lambda * diag(nrow(data)), data$t))
+}
+
+nw <- function(data, x_new, sigma) {
+  G <- k_gauss(x_new, data$x, sigma)
+  drop(G %*% data$t) / rowSums(G)
+}
+
+results <- tibble(sigma = seq(0.025, 0.3, by = 0.025)) |>
+  mutate(
+    `kernel ridge` =
+      map_dbl(sigma, \(s) sqrt(mean((krr(train, test$x, s, 0.1) - test$t)^2))),
+    `Nadaraya-Watson` =
+      map_dbl(sigma, \(s) sqrt(mean((nw(train, test$x, s) - test$t)^2)))
+  ) |>
+  pivot_longer(-sigma, names_to = "method", values_to = "test_rms")
+
+results
+```
+
+###
+
+Each of the 24 rows pairs one kernel width with one method. At the narrowest width, $\sigma = 0.025$, Nadaraya-Watson is the better of the two, 0.303 against 0.355: between training points 0.034 apart, a kernel that narrow lets kernel ridge predictions sag toward zero, while Nadaraya-Watson's weights still sum to 1.
+
+### Exercise 11
+
+Below the code that makes `results`, replace the line that prints it with a plot of test RMS error against $\sigma$, with one colored line for each method. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: kernel-regression-11
+#| echo: false
+learnr2::question(
+  "Below the code that makes results, replace the line that prints it with a plot of test RMS error against sigma, with one colored line for each method. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: kernel-regression-11-answer
+#| echo: true
+#| fig-alt: "Line chart of test RMS error against the kernel width sigma from 0.025 to 0.3, with one colored line for kernel ridge regression and one for Nadaraya-Watson. The kernel ridge line falls and then stays flat near 0.26, while the Nadaraya-Watson line bottoms out at sigma = 0.05 and then climbs past 0.5."
+k_gauss <- function(x, z, sigma) {
+  exp(-outer(x, z, "-")^2 / (2 * sigma^2))
+}
+
+krr <- function(data, x_new, sigma, lambda) {
+  K <- k_gauss(data$x, data$x, sigma)
+  drop(k_gauss(x_new, data$x, sigma) %*%
+         solve(K + lambda * diag(nrow(data)), data$t))
+}
+
+nw <- function(data, x_new, sigma) {
+  G <- k_gauss(x_new, data$x, sigma)
+  drop(G %*% data$t) / rowSums(G)
+}
+
+results <- tibble(sigma = seq(0.025, 0.3, by = 0.025)) |>
+  mutate(
+    `kernel ridge` =
+      map_dbl(sigma, \(s) sqrt(mean((krr(train, test$x, s, 0.1) - test$t)^2))),
+    `Nadaraya-Watson` =
+      map_dbl(sigma, \(s) sqrt(mean((nw(train, test$x, s) - test$t)^2)))
+  ) |>
+  pivot_longer(-sigma, names_to = "method", values_to = "test_rms")
+
+results |>
+  ggplot(aes(x = sigma, y = test_rms, color = method)) +
+  geom_line() +
+  geom_point()
+```
+
+###
+
+The lines cross between $\sigma = 0.075$ and $0.1$. Beyond that, Nadaraya-Watson's error climbs steadily, to 0.516 at $\sigma = 0.3$, while kernel ridge regression's stays between 0.259 and 0.273.
+
+### Exercise 12
+
+Improve the plot. Add a dashed horizontal line at the test RMS error of the true curve, $\sin(2\pi x)$, itself. Put the legend below the plot, and give it a minimal theme. Add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: kernel-regression-12
+#| echo: false
+learnr2::question(
+  "Improve the plot. Add a dashed horizontal line at the test RMS error of the true curve, sin(2 pi x), itself. Put the legend below the plot, and give it a minimal theme. Add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: kernel-regression-12-answer
+#| echo: true
+#| fig-alt: "Line chart of test RMS error against kernel width sigma for kernel ridge regression and Nadaraya-Watson, with a dashed line marking the noise floor. Nadaraya-Watson gets steadily worse as its kernel widens, while kernel ridge regression stays near the noise floor."
+k_gauss <- function(x, z, sigma) {
+  exp(-outer(x, z, "-")^2 / (2 * sigma^2))
+}
+
+krr <- function(data, x_new, sigma, lambda) {
+  K <- k_gauss(data$x, data$x, sigma)
+  drop(k_gauss(x_new, data$x, sigma) %*%
+         solve(K + lambda * diag(nrow(data)), data$t))
+}
+
+nw <- function(data, x_new, sigma) {
+  G <- k_gauss(x_new, data$x, sigma)
+  drop(G %*% data$t) / rowSums(G)
+}
+
+results <- tibble(sigma = seq(0.025, 0.3, by = 0.025)) |>
+  mutate(
+    `kernel ridge` =
+      map_dbl(sigma, \(s) sqrt(mean((krr(train, test$x, s, 0.1) - test$t)^2))),
+    `Nadaraya-Watson` =
+      map_dbl(sigma, \(s) sqrt(mean((nw(train, test$x, s) - test$t)^2)))
+  ) |>
+  pivot_longer(-sigma, names_to = "method", values_to = "test_rms")
+
+noise_floor <- sqrt(mean((sin(2 * pi * test$x) - test$t)^2))
+
+results |>
+  ggplot(aes(x = sigma, y = test_rms, color = method)) +
+  geom_hline(yintercept = noise_floor, linetype = "dashed") +
+  geom_line() +
+  geom_point() +
+  theme_minimal() +
+  theme(legend.position = "bottom") +
+  labs(
+    title = "Test Error by Kernel Width",
+    subtitle = "Nadaraya-Watson gets steadily worse as its kernel widens, while kernel\nridge regression stays near the noise floor (dashed line)",
+    x = "Kernel width (sigma)",
+    y = "Test RMS error",
+    color = NULL,
+    caption = "Source: simulated sine data, 30 training and 100 test points, seed 1"
+  )
+```
+
+###
+
+A wide kernel makes Nadaraya-Watson average over a whole rise or fall of the sine, flattening the peaks and dragging the ends toward the middle, while kernel ridge regression offsets the same blur with negative weights. *Radial basis function networks* make predictions cheaper in another way: they keep Gaussian basis functions but put them at a few centers, picked at random from the inputs or found by clustering, rather than one at every training point.
+
+### Exercise 13
+
+Commit `analysis.qmd` with the message below, and push.
+
+```default
+Compare kernel ridge regression with Nadaraya-Watson
+```
+
+In the bash Terminal, run `git log --oneline -3`. CP/CR.
+
+```{r}
+#| label: kernel-regression-13
+#| echo: false
+learnr2::question(
+  "Commit analysis.qmd with the message below, and push. Compare kernel ridge regression with Nadaraya-Watson In the bash Terminal, run git log --oneline -3. CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+4f7d2a9 (HEAD -> main, origin/main) Compare kernel ridge regression with Nadaraya-Watson
+c81e3b5 Create analysis.qmd
+9a0d6f2 Initial commit
+```
+
+###
+
+New valid kernels can be built from old ones: sums, products, positive multiples, and exponentials of valid kernels are all valid (the book's (6.13) to (6.22)). Kernels need not take vectors at all, so the book defines one on sets, $k(A_1, A_2) = 2^{|A_1 \cap A_2|}$, and others, such as the *Fisher kernel*, from a probabilistic model of the data.
+
+## Gaussian processes
+
+A Gaussian process puts a prior directly on functions, with a kernel as its covariance, and turns kernel regression into Bayesian inference: every prediction comes with an uncertainty. You will draw functions from such priors, then use one to predict head acceleration in a simulated motorcycle crash, choosing its parameters by maximum likelihood.
+
+### Exercise 1
+
+A kernel widely used for Gaussian processes is $k(x_n, x_m) = \theta_0 \exp\left(-\frac{\theta_1}{2}\|x_n - x_m\|^2\right) + \theta_2 + \theta_3 x_n^{\mathrm{T}} x_m$ (the book's (6.63)).
+
+Start a new chunk. Write a function, `kern()`, that takes two vectors, `x` and `z`, and a vector `theta` holding $\theta_0$ to $\theta_3$, and returns the matrix of kernel values between every element of `x` and every element of `z`. Use it to print the Gram matrix for the inputs -1, -0.5, 0, 0.5, and 1, with $\boldsymbol{\theta} = (1, 4, 0, 0)$. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: gaussian-processes-1
+#| echo: false
+learnr2::question(
+  "A kernel widely used for Gaussian processes is k(x_n, x_m) = theta_0 exp(-theta_1/2 ||x_n - x_m||^2) + theta_2 + theta_3 x_n^T x_m (the book's (6.63)). Start a new chunk. Write a function, kern(), that takes two vectors, x and z, and a vector theta holding theta_0 to theta_3, and returns the matrix of kernel values between every element of x and every element of z. Use it to print the Gram matrix for the inputs -1, -0.5, 0, 0.5, and 1, with theta = (1, 4, 0, 0). Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: gaussian-processes-1-answer
+#| echo: true
+kern <- function(x, z, theta) {
+  theta[1] * exp(-theta[2] / 2 * outer(x, z, "-")^2) +
+    theta[3] + theta[4] * outer(x, z)
+}
+
+kern(seq(-1, 1, by = 0.5), seq(-1, 1, by = 0.5), c(1, 4, 0, 0))
+```
+
+###
+
+In a Gaussian process, $k(x_n, x_m)$ is the covariance of the function's values at $x_n$ and $x_m$ (the book's (6.55)), so the diagonal, $\theta_0 = 1$, is the variance of each value. Values at inputs 0.5 apart have correlation 0.607, and values at the two ends, 2 apart, have almost none, 0.000335.
+
+### Exercise 2
+
+A Gaussian process prior says that the function's values at any set of inputs, $\mathbf{y} = (y(x_1), \dots, y(x_N))^{\mathrm{T}}$, are jointly Gaussian, with mean zero and covariance $\mathbf{K}$, the Gram matrix (the book's (6.60)). You can draw such a vector as $\mathbf{L}\mathbf{z}$, where $\mathbf{L}$ is the lower-triangular Cholesky factor of $\mathbf{K}$ and $\mathbf{z}$ is a vector of independent standard normal draws.
+
+Keep `kern()`. Replace the rest of the chunk with a function, `prior_draws()`, that takes $\boldsymbol{\theta}$ and returns five draws of $\mathbf{y}$ at 101 inputs evenly spaced from -1 to 1, as a tibble with columns `draw`, `x`, and `y`. Add 0.00000001 to the diagonal of $\mathbf{K}$ before factoring it. Inside the function, just before drawing, set the seed to 1, and fill a 101 by 5 matrix with standard normals, column by column, one column per draw. Use it to make `draws`, for $\boldsymbol{\theta} = (1, 4, 0, 0)$, and print `draws`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: gaussian-processes-2
+#| echo: false
+learnr2::question(
+  "A Gaussian process prior says that the function's values at any set of inputs, y = (y(x_1), ..., y(x_N))^T, are jointly Gaussian, with mean zero and covariance K, the Gram matrix (the book's (6.60)). You can draw such a vector as L z, where L is the lower-triangular Cholesky factor of K and z is a vector of independent standard normal draws. Keep kern(). Replace the rest of the chunk with a function, prior_draws(), that takes theta and returns five draws of y at 101 inputs evenly spaced from -1 to 1, as a tibble with columns draw, x, and y. Add 0.00000001 to the diagonal of K before factoring it. Inside the function, just before drawing, set the seed to 1, and fill a 101 by 5 matrix with standard normals, column by column, one column per draw. Use it to make draws, for theta = (1, 4, 0, 0), and print draws. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: gaussian-processes-2-answer
+#| echo: true
+kern <- function(x, z, theta) {
+  theta[1] * exp(-theta[2] / 2 * outer(x, z, "-")^2) +
+    theta[3] + theta[4] * outer(x, z)
+}
+
+prior_draws <- function(theta) {
+  x <- seq(-1, 1, length.out = 101)
+  L <- t(chol(kern(x, x, theta) + 1e-8 * diag(101)))
+  set.seed(1)
+  tibble(draw = rep(1:5, each = 101), x = rep(x, 5),
+         y = as.vector(L %*% matrix(rnorm(101 * 5), ncol = 5)))
+}
+
+draws <- prior_draws(c(1, 4, 0, 0))
+
+draws
+```
+
+###
+
+`draws` has 505 rows, 101 for each of five functions, and neighbouring values change little: the first draw moves from -0.626 to -0.571 over its first ten inputs. The tiny number added to the diagonal changes nothing visible, but it keeps rounding errors from making a nearly singular $\mathbf{K}$ look negative to the Cholesky factorization.
+
+### Exercise 3
+
+Below the code that makes `draws`, replace the line that prints it with a plot of the five draws, `y` against `x`, with one colored line for each. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: gaussian-processes-3
+#| echo: false
+learnr2::question(
+  "Below the code that makes draws, replace the line that prints it with a plot of the five draws, y against x, with one colored line for each. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: gaussian-processes-3-answer
+#| echo: true
+#| fig-alt: "Line chart of five random functions drawn from a Gaussian process prior, y against x from -1 to 1, one color per draw. Each is a smooth curve that wanders between about -1.7 and 1.6, rising and falling once or twice."
+kern <- function(x, z, theta) {
+  theta[1] * exp(-theta[2] / 2 * outer(x, z, "-")^2) +
+    theta[3] + theta[4] * outer(x, z)
+}
+
+prior_draws <- function(theta) {
+  x <- seq(-1, 1, length.out = 101)
+  L <- t(chol(kern(x, x, theta) + 1e-8 * diag(101)))
+  set.seed(1)
+  tibble(draw = rep(1:5, each = 101), x = rep(x, 5),
+         y = as.vector(L %*% matrix(rnorm(101 * 5), ncol = 5)))
+}
+
+draws <- prior_draws(c(1, 4, 0, 0))
+
+draws |>
+  ggplot(aes(x = x, y = y, color = factor(draw))) +
+  geom_line()
+```
+
+###
+
+Each draw is a whole smooth function, though you computed it at only 101 points. That is the sense in which a Gaussian process is a distribution over functions: the values at any finite set of inputs are jointly Gaussian, and you never need more than finitely many.
+
+### Exercise 4
+
+Keep both functions. Replace the rest of the chunk with one plot, with a panel for each of six settings of $\boldsymbol{\theta}$, showing the five draws that `prior_draws()` returns for that setting. The settings are (1, 4, 0, 0), (9, 4, 0, 0), (1, 64, 0, 0), (1, 0.25, 0, 0), (1, 4, 10, 0), and (1, 4, 0, 5). Label each panel with its setting, keep the panels in this order, and let each panel choose its own y-axis. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: gaussian-processes-4
+#| echo: false
+learnr2::question(
+  "Keep both functions. Replace the rest of the chunk with one plot, with a panel for each of six settings of theta, showing the five draws that prior_draws() returns for that setting. The settings are (1, 4, 0, 0), (9, 4, 0, 0), (1, 64, 0, 0), (1, 0.25, 0, 0), (1, 4, 10, 0), and (1, 4, 0, 5). Label each panel with its setting, keep the panels in this order, and let each panel choose its own y-axis. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: gaussian-processes-4-answer
+#| echo: true
+#| fig-alt: "Six panels of five random functions each, y against x from -1 to 1, one panel per setting of theta. Raising theta_0 stretches the curves vertically, raising theta_1 makes them wiggle faster, theta_2 shifts each curve up or down, and theta_3 tilts each one."
+kern <- function(x, z, theta) {
+  theta[1] * exp(-theta[2] / 2 * outer(x, z, "-")^2) +
+    theta[3] + theta[4] * outer(x, z)
+}
+
+prior_draws <- function(theta) {
+  x <- seq(-1, 1, length.out = 101)
+  L <- t(chol(kern(x, x, theta) + 1e-8 * diag(101)))
+  set.seed(1)
+  tibble(draw = rep(1:5, each = 101), x = rep(x, 5),
+         y = as.vector(L %*% matrix(rnorm(101 * 5), ncol = 5)))
+}
+
+tibble(theta = list(c(1, 4, 0, 0), c(9, 4, 0, 0), c(1, 64, 0, 0),
+                    c(1, 0.25, 0, 0), c(1, 4, 10, 0), c(1, 4, 0, 5))) |>
+  mutate(setting = fct_inorder(map_chr(theta, \(th) paste(th, collapse = ", "))),
+         draws = map(theta, prior_draws)) |>
+  unnest(draws) |>
+  ggplot(aes(x = x, y = y, color = factor(draw))) +
+  geom_line(show.legend = FALSE) +
+  facet_wrap(~ setting, scales = "free_y")
+```
+
+###
+
+Every panel uses the same random numbers, so the (9, 4, 0, 0) panel is the first one stretched to three times its height, while $\theta_1 = 64$ makes the curves wiggle on a scale of $1/\sqrt{\theta_1} = 0.125$ instead of 0.5, and $\theta_1 = 0.25$ nearly straightens them. $\theta_2$ adds a random constant to each whole curve and $\theta_3$ a random slope, the prior of a straight-line regression riding on top of the smooth part.
+
+### Exercise 5
+
+Keep `kern()` and delete `prior_draws()`. Replace the rest of the chunk with code that makes `mcycle`, a tibble of the `mcycle` data from the **[MASS](https://cran.r-project.org/package=MASS)** package, and prints it. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: gaussian-processes-5
+#| echo: false
+learnr2::question(
+  "Keep kern() and delete prior_draws(). Replace the rest of the chunk with code that makes mcycle, a tibble of the mcycle data from the MASS package, and prints it. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: gaussian-processes-5-answer
+#| echo: true
+kern <- function(x, z, theta) {
+  theta[1] * exp(-theta[2] / 2 * outer(x, z, "-")^2) +
+    theta[3] + theta[4] * outer(x, z)
+}
+
+mcycle <- as_tibble(MASS::mcycle)
+
+mcycle
+```
+
+###
+
+Its help page describes "a series of measurements of head acceleration in a simulated motorcycle accident, used to test crash helmets", with `times` in milliseconds after impact and `accel` in g. **MASS** comes with every installation of R, and the 133 rows hold only 94 distinct times, so some times have two or more readings.
+
+### Exercise 6
+
+Below the code that makes `mcycle`, replace the line that prints it with a scatter plot of `accel` against `times`. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: gaussian-processes-6
+#| echo: false
+learnr2::question(
+  "Below the code that makes mcycle, replace the line that prints it with a scatter plot of accel against times. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: gaussian-processes-6-answer
+#| echo: true
+#| fig-alt: "Scatterplot of head acceleration in g against milliseconds after impact, for 133 readings from 2.4 to 57.6 milliseconds. The readings stay near zero until about 14 milliseconds, plunge to about -130 near 20, swing up to about 75 near 30, and settle back toward zero with a wide scatter."
+kern <- function(x, z, theta) {
+  theta[1] * exp(-theta[2] / 2 * outer(x, z, "-")^2) +
+    theta[3] + theta[4] * outer(x, z)
+}
+
+mcycle <- as_tibble(MASS::mcycle)
+
+mcycle |>
+  ggplot(aes(x = times, y = accel)) +
+  geom_point()
+```
+
+###
+
+The head barely moves for the first 14 milliseconds, then is thrown backward and forward. The readings also scatter far more during the crash than before it, which a model with one noise level will struggle with.
+
+### Exercise 7
+
+For a new input $x$, the Gaussian process predicts $t$ with a Gaussian whose mean is $m(x) = \mathbf{k}^{\mathrm{T}}\mathbf{C}_N^{-1}\mathbf{t}$ and whose variance is $\sigma^2(x) = c - \mathbf{k}^{\mathrm{T}}\mathbf{C}_N^{-1}\mathbf{k}$ (the book's (6.66) and (6.67)). Here $\mathbf{C}_N$ is the Gram matrix of the training inputs plus $\beta^{-1}$ on its diagonal (the book's (6.62)), where $\beta$ is the precision of the noise, $\mathbf{k}$ holds the kernel values between $x$ and each training input, and $c = k(x, x) + \beta^{-1}$.
+
+Keep `kern()` and the code that makes `mcycle`. Add a function, `gp_predict()`, that takes the training inputs, the training targets, a vector of new inputs, $\boldsymbol{\theta}$, and $\beta$, and returns a tibble with the columns `x`, `mean`, and `sd`, the predictive mean and standard deviation at each new input. Replace the plot with a table of its predictions for `mcycle` at 10, 20, 30, 40, and 50 milliseconds, with $\boldsymbol{\theta} = (1000, 1, 0, 0)$ and $\beta = 0.01$. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: gaussian-processes-7
+#| echo: false
+learnr2::question(
+  "For a new input x, the Gaussian process predicts t with a Gaussian whose mean is m(x) = k^T C_N^(-1) t and whose variance is sigma^2(x) = c - k^T C_N^(-1) k (the book's (6.66) and (6.67)). Here C_N is the Gram matrix of the training inputs plus 1/beta on its diagonal (the book's (6.62)), where beta is the precision of the noise, k holds the kernel values between x and each training input, and c = k(x, x) + 1/beta. Keep kern() and the code that makes mcycle. Add a function, gp_predict(), that takes the training inputs, the training targets, a vector of new inputs, theta, and beta, and returns a tibble with the columns x, mean, and sd, the predictive mean and standard deviation at each new input. Replace the plot with a table of its predictions for mcycle at 10, 20, 30, 40, and 50 milliseconds, with theta = (1000, 1, 0, 0) and beta = 0.01. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: gaussian-processes-7-answer
+#| echo: true
+kern <- function(x, z, theta) {
+  theta[1] * exp(-theta[2] / 2 * outer(x, z, "-")^2) +
+    theta[3] + theta[4] * outer(x, z)
+}
+
+gp_predict <- function(x, t, x_new, theta, beta) {
+  C <- kern(x, x, theta) + diag(length(x)) / beta
+  k <- kern(x, x_new, theta)
+  tibble(x = x_new,
+         mean = drop(t(k) %*% solve(C, t)),
+         sd = sqrt(diag(kern(x_new, x_new, theta)) + 1 / beta -
+                     colSums(k * solve(C, k))))
+}
+
+mcycle <- as_tibble(MASS::mcycle)
+
+gp_predict(mcycle$times, mcycle$accel, c(10, 20, 30, 40, 50),
+           c(1000, 1, 0, 0), 0.01)
+```
+
+###
+
+These guesses say the function varies with standard deviation $\sqrt{1000} = 31.6$ g on a time scale of $1/\sqrt{\theta_1} = 1$ millisecond, with noise of standard deviation $1/\sqrt{\beta} = 10$ g. The predictive standard deviation is 11.5 g at 10 and 20 milliseconds, but 17.9 g at 50, where only 3 readings lie within 2 milliseconds, against 12 around 20.
+
+### Exercise 8
+
+The log likelihood of the targets, with the function integrated out, is $\ln p(\mathbf{t} \mid \boldsymbol{\theta}) = -\frac{1}{2}\ln|\mathbf{C}_N| - \frac{1}{2}\mathbf{t}^{\mathrm{T}}\mathbf{C}_N^{-1}\mathbf{t} - \frac{N}{2}\ln(2\pi)$ (the book's (6.69)).
+
+Keep the functions and the code that makes `mcycle`. Add a function, `log_lik()`, that takes the training inputs, the training targets, $\boldsymbol{\theta}$, and $\beta$, and returns this log likelihood. Replace the table with its value for `mcycle`, with $\boldsymbol{\theta} = (1000, 1, 0, 0)$ and $\beta = 0.01$. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: gaussian-processes-8
+#| echo: false
+learnr2::question(
+  "The log likelihood of the targets, with the function integrated out, is ln p(t | theta) = -1/2 ln |C_N| - 1/2 t^T C_N^(-1) t - N/2 ln(2 pi) (the book's (6.69)). Keep the functions and the code that makes mcycle. Add a function, log_lik(), that takes the training inputs, the training targets, theta, and beta, and returns this log likelihood. Replace the table with its value for mcycle, with theta = (1000, 1, 0, 0) and beta = 0.01. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: gaussian-processes-8-answer
+#| echo: true
+kern <- function(x, z, theta) {
+  theta[1] * exp(-theta[2] / 2 * outer(x, z, "-")^2) +
+    theta[3] + theta[4] * outer(x, z)
+}
+
+gp_predict <- function(x, t, x_new, theta, beta) {
+  C <- kern(x, x, theta) + diag(length(x)) / beta
+  k <- kern(x, x_new, theta)
+  tibble(x = x_new,
+         mean = drop(t(k) %*% solve(C, t)),
+         sd = sqrt(diag(kern(x_new, x_new, theta)) + 1 / beta -
+                     colSums(k * solve(C, k))))
+}
+
+log_lik <- function(x, t, theta, beta) {
+  C <- kern(x, x, theta) + diag(length(x)) / beta
+  drop(-determinant(C)$modulus[1] / 2 - t %*% solve(C, t) / 2 -
+         length(x) / 2 * log(2 * pi))
+}
+
+mcycle <- as_tibble(MASS::mcycle)
+
+log_lik(mcycle$times, mcycle$accel, c(1000, 1, 0, 0), 0.01)
+```
+
+###
+
+The log likelihood is -772.65. Its second term rewards fitting the targets, while the first penalizes a $\mathbf{C}_N$ so spread out that it could have fit almost anything, so maximizing it trades fit against flexibility, the type 2 maximum likelihood, or evidence, approach of the book's Section 3.5.
+
+### Exercise 9
+
+Keep the functions and the code that makes `mcycle`. Replace the log likelihood line with code that uses `optim()` to find the $\theta_0$, $\theta_1$, and $\beta$ that maximize `log_lik()` for `mcycle`, with $\theta_2 = \theta_3 = 0$. Search over their logarithms, which keeps all three positive, starting from the values of the last two exercises. Save the result as `fit`, and print a tibble of the three estimates and the maximized log likelihood. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: gaussian-processes-9
+#| echo: false
+learnr2::question(
+  "Keep the functions and the code that makes mcycle. Replace the log likelihood line with code that uses optim() to find the theta_0, theta_1, and beta that maximize log_lik() for mcycle, with theta_2 = theta_3 = 0. Search over their logarithms, which keeps all three positive, starting from the values of the last two exercises. Save the result as fit, and print a tibble of the three estimates and the maximized log likelihood. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: gaussian-processes-9-answer
+#| echo: true
+kern <- function(x, z, theta) {
+  theta[1] * exp(-theta[2] / 2 * outer(x, z, "-")^2) +
+    theta[3] + theta[4] * outer(x, z)
+}
+
+gp_predict <- function(x, t, x_new, theta, beta) {
+  C <- kern(x, x, theta) + diag(length(x)) / beta
+  k <- kern(x, x_new, theta)
+  tibble(x = x_new,
+         mean = drop(t(k) %*% solve(C, t)),
+         sd = sqrt(diag(kern(x_new, x_new, theta)) + 1 / beta -
+                     colSums(k * solve(C, k))))
+}
+
+log_lik <- function(x, t, theta, beta) {
+  C <- kern(x, x, theta) + diag(length(x)) / beta
+  drop(-determinant(C)$modulus[1] / 2 - t %*% solve(C, t) / 2 -
+         length(x) / 2 * log(2 * pi))
+}
+
+mcycle <- as_tibble(MASS::mcycle)
+
+fit <- optim(log(c(1000, 1, 0.01)), \(p) {
+  -log_lik(mcycle$times, mcycle$accel, c(exp(p[1:2]), 0, 0), exp(p[3]))
+})
+
+tibble(theta_0 = exp(fit$par[1]), theta_1 = exp(fit$par[2]),
+       beta = exp(fit$par[3]), log_lik = -fit$value)
+```
+
+###
+
+The log likelihood rises from -772.65 to -621.14, at a signal standard deviation of $\sqrt{\theta_0} = 45.3$ g, a time scale of $1/\sqrt{\theta_1} = 5.24$ milliseconds, and a noise standard deviation of $1/\sqrt{\beta} = 22.6$ g. The book warns that this likelihood can have several maxima, but starting points as different as (1, 1, 1) and (100, 0.1, 0.01) lead to the same one here.
+
+### Exercise 10
+
+The **DiceKriging** package fits the same model by maximum likelihood with `km()`, under the name of *kriging*. Its Gaussian covariance has a variance, which plays the role of $\theta_0$, and a range, which is the time scale $1/\sqrt{\theta_1}$, and its *nugget* is the noise variance, $1/\beta$.
+
+Keep everything in the chunk. Below it, fit `km()` to `mcycle` with a Gaussian covariance, an estimated nugget, and a trend fixed at zero. Show its estimates of $\theta_0$, $\theta_1$, and $\beta$, and its log likelihood, in a row beneath yours. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: gaussian-processes-10
+#| echo: false
+learnr2::question(
+  "The DiceKriging package fits the same model by maximum likelihood with km(), under the name of kriging. Its Gaussian covariance has a variance, which plays the role of theta_0, and a range, which is the time scale 1/sqrt(theta_1), and its nugget is the noise variance, 1/beta. Keep everything in the chunk. Below it, fit km() to mcycle with a Gaussian covariance, an estimated nugget, and a trend fixed at zero. Show its estimates of theta_0, theta_1, and beta, and its log likelihood, in a row beneath yours. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: gaussian-processes-10-answer
+#| echo: true
+kern <- function(x, z, theta) {
+  theta[1] * exp(-theta[2] / 2 * outer(x, z, "-")^2) +
+    theta[3] + theta[4] * outer(x, z)
+}
+
+gp_predict <- function(x, t, x_new, theta, beta) {
+  C <- kern(x, x, theta) + diag(length(x)) / beta
+  k <- kern(x, x_new, theta)
+  tibble(x = x_new,
+         mean = drop(t(k) %*% solve(C, t)),
+         sd = sqrt(diag(kern(x_new, x_new, theta)) + 1 / beta -
+                     colSums(k * solve(C, k))))
+}
+
+log_lik <- function(x, t, theta, beta) {
+  C <- kern(x, x, theta) + diag(length(x)) / beta
+  drop(-determinant(C)$modulus[1] / 2 - t %*% solve(C, t) / 2 -
+         length(x) / 2 * log(2 * pi))
+}
+
+mcycle <- as_tibble(MASS::mcycle)
+
+fit <- optim(log(c(1000, 1, 0.01)), \(p) {
+  -log_lik(mcycle$times, mcycle$accel, c(exp(p[1:2]), 0, 0), exp(p[3]))
+})
+
+km_fit <- km(design = select(mcycle, times), response = mcycle$accel,
+             covtype = "gauss", coef.trend = 0, nugget.estim = TRUE,
+             control = list(trace = FALSE))
+
+tibble(
+  source = c("optim()", "km()"),
+  theta_0 = c(exp(fit$par[1]), km_fit@covariance@sd2),
+  theta_1 = c(exp(fit$par[2]), 1 / km_fit@covariance@range.val^2),
+  beta = c(exp(fit$par[3]), 1 / km_fit@covariance@nugget),
+  log_lik = c(-fit$value, logLik(km_fit))
+)
+```
+
+###
+
+The two fits agree to three significant figures, apart from $\theta_0$, 2048 against 2047, and both reach a log likelihood of -621.14. *Kriging* is the name Gaussian process regression goes by in geostatistics, where it was developed to predict ore grades between boreholes.
+
+### Exercise 11
+
+Keep the three functions, the code that makes `mcycle`, and `fit`, and delete the `km()` code. Replace the rest of the chunk with a table that compares three periods: before 15 milliseconds, from 15 to 40, and after 40. For each, show the number of readings, the standard deviation of the residuals (`accel` minus the predictive mean at that reading's time), the average predictive standard deviation, and the number of readings more than two predictive standard deviations from the mean, all with the parameters in `fit`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: gaussian-processes-11
+#| echo: false
+learnr2::question(
+  "Keep the three functions, the code that makes mcycle, and fit, and delete the km() code. Replace the rest of the chunk with a table that compares three periods: before 15 milliseconds, from 15 to 40, and after 40. For each, show the number of readings, the standard deviation of the residuals (accel minus the predictive mean at that reading's time), the average predictive standard deviation, and the number of readings more than two predictive standard deviations from the mean, all with the parameters in fit. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: gaussian-processes-11-answer
+#| echo: true
+kern <- function(x, z, theta) {
+  theta[1] * exp(-theta[2] / 2 * outer(x, z, "-")^2) +
+    theta[3] + theta[4] * outer(x, z)
+}
+
+gp_predict <- function(x, t, x_new, theta, beta) {
+  C <- kern(x, x, theta) + diag(length(x)) / beta
+  k <- kern(x, x_new, theta)
+  tibble(x = x_new,
+         mean = drop(t(k) %*% solve(C, t)),
+         sd = sqrt(diag(kern(x_new, x_new, theta)) + 1 / beta -
+                     colSums(k * solve(C, k))))
+}
+
+log_lik <- function(x, t, theta, beta) {
+  C <- kern(x, x, theta) + diag(length(x)) / beta
+  drop(-determinant(C)$modulus[1] / 2 - t %*% solve(C, t) / 2 -
+         length(x) / 2 * log(2 * pi))
+}
+
+mcycle <- as_tibble(MASS::mcycle)
+
+fit <- optim(log(c(1000, 1, 0.01)), \(p) {
+  -log_lik(mcycle$times, mcycle$accel, c(exp(p[1:2]), 0, 0), exp(p[3]))
+})
+
+gp_predict(mcycle$times, mcycle$accel, mcycle$times,
+           c(exp(fit$par[1:2]), 0, 0), exp(fit$par[3])) |>
+  bind_cols(accel = mcycle$accel) |>
+  mutate(period = case_when(x < 15 ~ "before 15",
+                            x <= 40 ~ "15 to 40",
+                            .default = "after 40")) |>
+  summarize(readings = n(),
+            residual_sd = sd(accel - mean),
+            predictive_sd = mean(sd),
+            outside = sum(abs(accel - mean) > 2 * sd),
+            .by = period)
+```
+
+###
+
+The model uses one noise level for the whole crash, so its predictive standard deviation is about 23 g in every period. Before impact the readings scatter around the mean with a standard deviation of only 6.9 g, so not one of the 28 comes near the edge of the band, while from 15 to 40 milliseconds 6 of 84 fall outside it.
+
+### Exercise 12
+
+Keep the three functions, the code that makes `mcycle`, and `fit`. Replace the table with a plot of the `mcycle` readings, the predictive mean at times from 0 to 60 milliseconds in steps of 0.5 as a line, and a shaded band from two predictive standard deviations below the mean to two above, all with the parameters in `fit`. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: gaussian-processes-12
+#| echo: false
+learnr2::question(
+  "Keep the three functions, the code that makes mcycle, and fit. Replace the table with a plot of the mcycle readings, the predictive mean at times from 0 to 60 milliseconds in steps of 0.5 as a line, and a shaded band from two predictive standard deviations below the mean to two above, all with the parameters in fit. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: gaussian-processes-12-answer
+#| echo: true
+#| fig-alt: "Scatterplot of head acceleration against milliseconds after impact, with the Gaussian process predictive mean as a line and a shaded band two standard deviations either side. The mean follows the plunge and rebound, and the band has about the same width everywhere."
+kern <- function(x, z, theta) {
+  theta[1] * exp(-theta[2] / 2 * outer(x, z, "-")^2) +
+    theta[3] + theta[4] * outer(x, z)
+}
+
+gp_predict <- function(x, t, x_new, theta, beta) {
+  C <- kern(x, x, theta) + diag(length(x)) / beta
+  k <- kern(x, x_new, theta)
+  tibble(x = x_new,
+         mean = drop(t(k) %*% solve(C, t)),
+         sd = sqrt(diag(kern(x_new, x_new, theta)) + 1 / beta -
+                     colSums(k * solve(C, k))))
+}
+
+log_lik <- function(x, t, theta, beta) {
+  C <- kern(x, x, theta) + diag(length(x)) / beta
+  drop(-determinant(C)$modulus[1] / 2 - t %*% solve(C, t) / 2 -
+         length(x) / 2 * log(2 * pi))
+}
+
+mcycle <- as_tibble(MASS::mcycle)
+
+fit <- optim(log(c(1000, 1, 0.01)), \(p) {
+  -log_lik(mcycle$times, mcycle$accel, c(exp(p[1:2]), 0, 0), exp(p[3]))
+})
+
+gp_predict(mcycle$times, mcycle$accel, seq(0, 60, by = 0.5),
+           c(exp(fit$par[1:2]), 0, 0), exp(fit$par[3])) |>
+  ggplot(aes(x = x)) +
+  geom_ribbon(aes(ymin = mean - 2 * sd, ymax = mean + 2 * sd), alpha = 0.3) +
+  geom_line(aes(y = mean)) +
+  geom_point(data = mcycle, aes(x = times, y = accel))
+```
+
+###
+
+The mean follows the plunge and the rebound, but the band is more than 90 g wide everywhere, as wide before impact, where every reading lies within a few g of zero, as during the crash. It widens only beyond the data, before 2.4 milliseconds and after 57.6, where no readings pin the function down.
+
+### Exercise 13
+
+Improve the plot. Mark the period boundaries at 15 and 40 milliseconds with dashed vertical lines, and give it a minimal theme. Add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: gaussian-processes-13
+#| echo: false
+learnr2::question(
+  "Improve the plot. Mark the period boundaries at 15 and 40 milliseconds with dashed vertical lines, and give it a minimal theme. Add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: gaussian-processes-13-answer
+#| echo: true
+#| fig-alt: "Scatterplot of head acceleration against milliseconds after impact, with the Gaussian process predictive mean, a two-standard-deviation band, and dashed lines at 15 and 40 milliseconds. One noise level for the whole crash makes the band far too wide before impact, where the readings barely vary."
+kern <- function(x, z, theta) {
+  theta[1] * exp(-theta[2] / 2 * outer(x, z, "-")^2) +
+    theta[3] + theta[4] * outer(x, z)
+}
+
+gp_predict <- function(x, t, x_new, theta, beta) {
+  C <- kern(x, x, theta) + diag(length(x)) / beta
+  k <- kern(x, x_new, theta)
+  tibble(x = x_new,
+         mean = drop(t(k) %*% solve(C, t)),
+         sd = sqrt(diag(kern(x_new, x_new, theta)) + 1 / beta -
+                     colSums(k * solve(C, k))))
+}
+
+log_lik <- function(x, t, theta, beta) {
+  C <- kern(x, x, theta) + diag(length(x)) / beta
+  drop(-determinant(C)$modulus[1] / 2 - t %*% solve(C, t) / 2 -
+         length(x) / 2 * log(2 * pi))
+}
+
+mcycle <- as_tibble(MASS::mcycle)
+
+fit <- optim(log(c(1000, 1, 0.01)), \(p) {
+  -log_lik(mcycle$times, mcycle$accel, c(exp(p[1:2]), 0, 0), exp(p[3]))
+})
+
+gp_predict(mcycle$times, mcycle$accel, seq(0, 60, by = 0.5),
+           c(exp(fit$par[1:2]), 0, 0), exp(fit$par[3])) |>
+  ggplot(aes(x = x)) +
+  geom_vline(xintercept = c(15, 40), linetype = "dashed") +
+  geom_ribbon(aes(ymin = mean - 2 * sd, ymax = mean + 2 * sd), alpha = 0.3) +
+  geom_line(aes(y = mean)) +
+  geom_point(data = mcycle, aes(x = times, y = accel)) +
+  theme_minimal() +
+  labs(
+    title = "Head Acceleration After Impact, with a Gaussian Process Fit",
+    subtitle = "One noise level for the whole crash makes the band far too wide\nbefore impact, where the readings barely vary",
+    x = "Time after impact (milliseconds)",
+    y = "Head acceleration (g)",
+    caption = "Source: mcycle data from the MASS package (Silverman, 1985)"
+  )
+```
+
+###
+
+Noise whose variance changes with the input is *heteroscedastic*, and the book's remedy is a second Gaussian process, for $\ln \beta(x)$, so that the noise precision can vary with time. A related extension, *automatic relevance determination*, gives each input its own $\theta_1$, and maximizing the likelihood then shrinks the ones for inputs that do not matter toward zero.
+
+## Summary
+
+This tutorial covered Chapter 6: Kernel Methods from [*Pattern Recognition and Machine Learning*](https://www.microsoft.com/en-us/research/people/cmbishop/prml-book/) by Christopher M. Bishop. You have rewritten ridge regression so that it needed nothing but a kernel, tested which kernels are valid, compared kernel ridge regression with the Nadaraya-Watson smoother as the kernel widened, and then built Gaussian process regression from scratch: drawing random functions from the prior, predicting head acceleration in a simulated motorcycle crash, and choosing the kernel's parameters by maximizing the likelihood.
+
+For Gaussian processes in depth, read [*Gaussian Processes for Machine Learning*](https://gaussianprocess.org/gpml/) by Carl Edward Rasmussen and Christopher K. I. Williams, which the chapter cites and which is free online. For Nadaraya-Watson and the local regression that cures its trouble at the edges, read Chapter 6 of [*The Elements of Statistical Learning*](https://hastie.su.domains/ElemStatLearn/) by Trevor Hastie, Robert Tibshirani, and Jerome Friedman.
+
+### Exercise 1
+
+Render one last time. Your page should show your two plots. Commit and push.
+
+Open your repo on GitHub, click `analysis.qmd`, and paste the URL of that page below.
+
+```{r}
+#| label: summary-1
+#| echo: false
+learnr2::question(
+  "Render one last time. Your page should show your two plots. Commit and push. Open your repo on GitHub, click analysis.qmd, and paste the URL of that page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://github.com/your-github-username/kernel-methods/blob/main/analysis.qmd
+```
+
+###
+
+For classification, a Gaussian process is passed through a logistic sigmoid, which makes the posterior non-Gaussian, so the book approximates it with a Gaussian centered at its mode, the *Laplace approximation*. That mode has no closed form and is found by Newton's method, the iteratively reweighted least squares of Chapter 4.
+
+### Exercise 2
+
+Publish your analysis to GitHub Pages. In a bash Terminal, run:
+
+```bash
+quarto publish gh-pages analysis.qmd
+```
+
+Paste the URL of your published page below.
+
+```{r}
+#| label: summary-2
+#| echo: false
+learnr2::question(
+  "Publish your analysis to GitHub Pages. In a bash Terminal, run: quarto publish gh-pages analysis.qmd. Paste the URL of your published page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://your-github-username.github.io/kernel-methods/
+```
+
+###
+
+Radford Neal showed that a Bayesian neural network with one hidden layer becomes a Gaussian process as its number of hidden units grows without limit, which ties this chapter to Chapter 5. In that limit, however, the network's outputs no longer share what the hidden units learn, one of the main strengths of a neural network.
+
+## Your Answers
+
+```{r}
+#| label: your-answers-1
+#| echo: false
+learnr2::question(
+  "How many minutes, approximately, did it take you to complete this
+  tutorial? For example, an hour and a half would be 90 minutes.",
+  type = "reflection_editable",
+  validate = "integer"
+)
+```
+
+```{r}
+#| label: your-answers-2
+#| echo: false
+learnr2::download_answers_button(filename_prefix = "kernel-methods")
+```
