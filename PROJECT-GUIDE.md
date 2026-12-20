@@ -238,6 +238,21 @@ each tutorial’s findings when it is pushed.
   at least 99% sure of 270 of 272 eruptions, and gives the one eruption
   K-means calls short to the long cluster; left to choose, `Mclust()`
   picks 3 components by BIC.
+- **Chapter 13.** Dishonest casino (300 rolls, seed 1): reading each
+  roll alone names the die right 71.3% of the time, forward-backward
+  79.7%, Viterbi 74.0%; short loaded runs hold a large share of the
+  errors. Random walk: RMS error 2.86 raw, 1.71 for the best moving
+  average, 1.53 Kalman filter, 1.15 smoother. Nile: an ML fit by
+  [`optim()`](https://rdrr.io/r/stats/optim.html) matches
+  [`StructTS()`](https://rdrr.io/r/stats/StructTS.html); the level falls
+  from about 1,100 to about 850 around 1899, and the smoother turns down
+  years before the filter.
+- **Chapter 12.** `USJudgeRatings`: the eleven ratings correlate at 0.74
+  to 0.99, the first component carries 84.8% of the variance and the
+  second is almost pure `CONT`; reconstruction error equals the sum of
+  the eigenvalues left out. Simulated PPCA data (M = 3): EM matches the
+  closed form in WWᵀ though not in W; validation reconstruction error
+  falls with every M while validation likelihood peaks at M = 3.
 
 ## Departures from the guide
 

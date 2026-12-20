@@ -54,6 +54,15 @@ using AI, and submit evidence of each step.
   distortion and local minima, Gaussian mixtures, EM, likelihood
   singularities, responsibilities versus hard assignments
 
+- **Continuous Latent Variables** (continuous-latent-variables): Chapter
+  12 — principal component analysis, reconstruction error, probabilistic
+  PCA by maximum likelihood and EM, factor analysis, choosing the number
+  of components
+
+- **Sequential Data** (sequential-data): Chapter 13 — hidden Markov
+  models, forward-backward, Viterbi, Kalman filter and smoother, the
+  Nile
+
 ## Running Tutorials
 
 To run a tutorial, use:

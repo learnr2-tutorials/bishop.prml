@@ -106,6 +106,12 @@
 <li>
 <em>Mixture Models and EM</em> (“mixture-models-em”). Chapter 9: the student writes K-means and EM for a two-component Gaussian mixture in R on the standardized Old Faithful data, and checks them against <code><a href="https://rdrr.io/r/stats/kmeans.html" class="external-link">kmeans()</a></code> and <code><a href="https://mclust-org.github.io/mclust/reference/Mclust.html" class="external-link">mclust::Mclust()</a></code>. The first topic finds that with K = 3, half of ten random starts stop at a local minimum (J near 64 instead of 56.1). The second finds that EM is at least 99% sure of 270 of 272 eruptions, and gives the one eruption K-means calls short to the long cluster. <!-- 9 -->
 </li>
+<li>
+<em>Continuous Latent Variables</em> (“continuous-latent-variables”). Chapter 12: principal component analysis coded from the eigenvectors of a covariance matrix and checked against <code><a href="https://rdrr.io/r/stats/prcomp.html" class="external-link">prcomp()</a></code>, then probabilistic PCA fitted in closed form and by EM, with factor analysis compared through <code><a href="https://rdrr.io/r/stats/factanal.html" class="external-link">factanal()</a></code>. The first topic finds that lawyers’ ratings of 43 judges are close to a single number: one component loses only 15% of the variance and three lose 3%. The second finds that reconstruction error falls with every added component, but the held-out likelihood of probabilistic PCA stops rising at the true dimension, M = 3. <!-- 12 -->
+</li>
+<li>
+<em>Sequential Data</em> (“sequential-data”). Chapter 13: hidden Markov models, with scaled forward-backward and Viterbi written by hand and checked against <strong>HMM</strong>, and linear dynamical systems, with a Kalman filter and smoother written by hand and checked against <code><a href="https://rdrr.io/r/stats/StructTS.html" class="external-link">StructTS()</a></code> on the Nile’s annual flow. The first topic finds that using neighbouring rolls raises the share of a casino’s dice named correctly from 71% to 80%, though short loaded stretches still go unseen. The second finds that the Kalman filter beats every moving-average window, and that on the Nile the smoother sees the drop around 1899 coming years before the filter. <!-- 13 -->
+</li>
 </ul>
 </div>
 </div>

@@ -2,6 +2,12 @@
 
 ## bishop.prml (development version)
 
+- Added the tutorial for Chapter 12, *Continuous Latent Variables*
+  (`continuous-latent-variables`).
+
+- Added the tutorial for Chapter 13, *Sequential Data*
+  (`sequential-data`).
+
 - Added the tutorial for Chapter 9, *Mixture Models and EM*
   (`mixture-models- em`).
 

@@ -146,6 +146,28 @@ Each is listed here when it is added.
   at a local minimum (J near 64 instead of 56.1). The second finds that
   EM is at least 99% sure of 270 of 272 eruptions, and gives the one
   eruption K-means calls short to the long cluster.
+- *Continuous Latent Variables* (“continuous-latent-variables”). Chapter
+  12: principal component analysis coded from the eigenvectors of a
+  covariance matrix and checked against
+  [`prcomp()`](https://rdrr.io/r/stats/prcomp.html), then probabilistic
+  PCA fitted in closed form and by EM, with factor analysis compared
+  through [`factanal()`](https://rdrr.io/r/stats/factanal.html). The
+  first topic finds that lawyers’ ratings of 43 judges are close to a
+  single number: one component loses only 15% of the variance and three
+  lose 3%. The second finds that reconstruction error falls with every
+  added component, but the held-out likelihood of probabilistic PCA
+  stops rising at the true dimension, M = 3.
+- *Sequential Data* (“sequential-data”). Chapter 13: hidden Markov
+  models, with scaled forward-backward and Viterbi written by hand and
+  checked against **HMM**, and linear dynamical systems, with a Kalman
+  filter and smoother written by hand and checked against
+  [`StructTS()`](https://rdrr.io/r/stats/StructTS.html) on the Nile’s
+  annual flow. The first topic finds that using neighbouring rolls
+  raises the share of a casino’s dice named correctly from 71% to 80%,
+  though short loaded stretches still go unseen. The second finds that
+  the Kalman filter beats every moving-average window, and that on the
+  Nile the smoother sees the drop around 1899 coming years before the
+  filter.
 
 # 
 
