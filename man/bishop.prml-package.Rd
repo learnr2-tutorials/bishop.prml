@@ -31,6 +31,7 @@ AI, and submit evidence of each step.
 \item \strong{Sampling Methods} (sampling-methods): Chapter 11 --- inverse-CDF sampling, rejection sampling, importance sampling and effective sample size, Metropolis and Gibbs samplers, autocorrelation
 \item \strong{Continuous Latent Variables} (continuous-latent-variables): Chapter 12 --- principal component analysis, reconstruction error, probabilistic PCA by maximum likelihood and EM, factor analysis, choosing the number of components
 \item \strong{Sequential Data} (sequential-data): Chapter 13 --- hidden Markov models, forward-backward, Viterbi, Kalman filter and smoother, the Nile
+\item \strong{Combining Models} (combining-models): Chapter 14 --- committees and bagging, AdaBoost and exponential loss on decision stumps, classification and regression trees, mixtures of linear regressions by EM, mixtures of experts
 }
 }
 
@@ -51,6 +52,11 @@ Useful links:
 }
 \author{
 \strong{Maintainer}: David Kane \email{dave.kane@gmail.com} (\href{https://orcid.org/0000-0002-6660-3934}{ORCID}) [copyright holder]
+
+Authors:
+\itemize{
+  \item David Kane \email{dave.kane@gmail.com} (\href{https://orcid.org/0000-0002-6660-3934}{ORCID}) [copyright holder]
+}
 
 }
 \keyword{internal}

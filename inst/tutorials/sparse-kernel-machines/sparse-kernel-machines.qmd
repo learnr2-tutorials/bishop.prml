@@ -178,7 +178,7 @@ The classes mix along a band through the origin, around the line $x_1 + x_2 = 0$
 
 The SVM picks the boundary with the largest *margin*, the distance from the boundary to the closest point. Letting some points break the margin, at a cost $C$ per unit of violation, leads to the dual problem: maximize $\widetilde{L}(\mathbf{a}) = \sum_n a_n - \frac{1}{2}\sum_n\sum_m a_n a_m t_n t_m k(\mathbf{x}_n, \mathbf{x}_m)$ (the book's (7.32)), subject to $0 \le a_n \le C$ and $\sum_n a_n t_n = 0$ (the book's (7.33) and (7.34)).
 
-Replace the code in that chunk so that it solves this problem for `train` with **quadprog**, using the linear kernel $k(\mathbf{x}, \mathbf{x}') = \mathbf{x}^T\mathbf{x}'$ and $C = 1$. **quadprog** needs a strictly positive definite matrix, so add $10^{-8}$ to the diagonal of the quadratic term. Show how many of the 100 values of $a_n$ are 0, how many are $C$, and how many lie between, counting a value within $10^{-6}$ of a bound as on it. Render.
+Replace the code in that chunk so that it solves this problem for `train` with **quadprog**, using the linear kernel $k(\mathbf{x}, \mathbf{x}') = \mathbf{x}^T\mathbf{x}'$ and $C = 1$. **quadprog** needs a strictly positive definite matrix, so add $10^{-9}$ to the diagonal of the quadratic term. Show how many of the 100 values of $a_n$ are 0, how many are $C$, and how many lie between, counting a value within $10^{-3}$ of a bound as on it. Render.
 
 In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
 
@@ -186,7 +186,7 @@ In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
 #| label: maximum-margin-classifiers-3
 #| echo: false
 learnr2::question(
-  "The SVM picks the boundary with the largest margin, the distance from the boundary to the closest point. Letting some points break the margin, at a cost C per unit of violation, leads to the dual problem: maximize L~(a) = sum_n a_n - 1/2 sum_n sum_m a_n a_m t_n t_m k(x_n, x_m) (the book's (7.32)), subject to 0 <= a_n <= C and sum_n a_n t_n = 0 (the book's (7.33) and (7.34)). Replace the code in that chunk so that it solves this problem for train with quadprog, using the linear kernel k(x, x') = x^T x' and C = 1. quadprog needs a strictly positive definite matrix, so add 10^-8 to the diagonal of the quadratic term. Show how many of the 100 values of a_n are 0, how many are C, and how many lie between, counting a value within 10^-6 of a bound as on it. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  "The SVM picks the boundary with the largest margin, the distance from the boundary to the closest point. Letting some points break the margin, at a cost C per unit of violation, leads to the dual problem: maximize L~(a) = sum_n a_n - 1/2 sum_n sum_m a_n a_m t_n t_m k(x_n, x_m) (the book's (7.32)), subject to 0 <= a_n <= C and sum_n a_n t_n = 0 (the book's (7.33) and (7.34)). Replace the code in that chunk so that it solves this problem for train with quadprog, using the linear kernel k(x, x') = x^T x' and C = 1. quadprog needs a strictly positive definite matrix, so add 10^-9 to the diagonal of the quadratic term. Show how many of the 100 values of a_n are 0, how many are C, and how many lie between, counting a value within 10^-3 of a bound as on it. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
   type = "reflection",
   show_text = FALSE
 )
@@ -200,15 +200,15 @@ learnr2::question(
 X <- as.matrix(select(train, x1, x2))
 N <- nrow(X)
 
-a <- solve.QP(Dmat = outer(train$t, train$t) * tcrossprod(X) + diag(1e-8, N),
+a <- solve.QP(Dmat = outer(train$t, train$t) * tcrossprod(X) + diag(1e-9, N),
               dvec = rep(1, N),
               Amat = cbind(train$t, diag(N), -diag(N)),
               bvec = c(0, rep(0, N), rep(-1, N)),
               meq = 1)$solution
 
 tibble(a) |>
-  count(a = case_when(a < 1e-6 ~ "a = 0",
-                      a > 1 - 1e-6 ~ "a = C",
+  count(a = case_when(a < 1e-3 ~ "a = 0",
+                      a > 1 - 1e-3 ~ "a = C",
                       .default = "0 < a < C"))
 ```
 
@@ -218,7 +218,7 @@ Only 23 of the 100 multipliers are nonzero, and a point with $a_n = 0$ drops out
 
 ### Exercise 4
 
-Replace the code in that chunk with a function, `fit_svm()`, that takes an input matrix `X`, targets `t`, and `C`, solves the dual as in Exercise 3, moves any $a_n$ within $10^{-6} C$ of a bound onto that bound, and returns a list holding $\mathbf{a}$ and the bias $b$. Find $b$ by averaging $t_n - \sum_m a_m t_m k(\mathbf{x}_n, \mathbf{x}_m)$ over the points with $0 < a_n < C$ (the book's (7.37)). Below the function, fit `train` with $C = 1$, and show the weight vector $\mathbf{w} = \sum_n a_n t_n \mathbf{x}_n$ (the book's (7.29)), $b$, and the margin, $1/\|\mathbf{w}\|$. Render.
+Replace the code in that chunk with a function, `fit_svm()`, that takes an input matrix `X`, targets `t`, and `C`, solves the dual as in Exercise 3, moves any $a_n$ within $10^{-3} C$ of a bound onto that bound, and returns a list holding $\mathbf{a}$ and the bias $b$. Find $b$ by averaging $t_n - \sum_m a_m t_m k(\mathbf{x}_n, \mathbf{x}_m)$ over the points with $0 < a_n < C$ (the book's (7.37)). Below the function, fit `train` with $C = 1$, and show the weight vector $\mathbf{w} = \sum_n a_n t_n \mathbf{x}_n$ (the book's (7.29)), $b$, and the margin, $1/\|\mathbf{w}\|$. Render.
 
 In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
 
@@ -226,7 +226,7 @@ In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
 #| label: maximum-margin-classifiers-4
 #| echo: false
 learnr2::question(
-  "Replace the code in that chunk with a function, fit_svm(), that takes an input matrix X, targets t, and C, solves the dual as in Exercise 3, moves any a_n within 10^-6 C of a bound onto that bound, and returns a list holding a and the bias b. Find b by averaging t_n - sum_m a_m t_m k(x_n, x_m) over the points with 0 < a_n < C (the book's (7.37)). Below the function, fit train with C = 1, and show the weight vector w = sum_n a_n t_n x_n (the book's (7.29)), b, and the margin, 1/||w||. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  "Replace the code in that chunk with a function, fit_svm(), that takes an input matrix X, targets t, and C, solves the dual as in Exercise 3, moves any a_n within 10^-3 C of a bound onto that bound, and returns a list holding a and the bias b. Find b by averaging t_n - sum_m a_m t_m k(x_n, x_m) over the points with 0 < a_n < C (the book's (7.37)). Below the function, fit train with C = 1, and show the weight vector w = sum_n a_n t_n x_n (the book's (7.29)), b, and the margin, 1/||w||. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
   type = "reflection",
   show_text = FALSE
 )
@@ -240,11 +240,11 @@ learnr2::question(
 fit_svm <- function(X, t, C) {
   N <- nrow(X)
   K <- tcrossprod(X)
-  a <- solve.QP(Dmat = outer(t, t) * K + diag(1e-8, N), dvec = rep(1, N),
+  a <- solve.QP(Dmat = outer(t, t) * K + diag(1e-9, N), dvec = rep(1, N),
                 Amat = cbind(t, diag(N), -diag(N)),
                 bvec = c(0, rep(0, N), rep(-C, N)), meq = 1)$solution
-  a[a < 1e-6 * C] <- 0
-  a[a > C * (1 - 1e-6)] <- C
+  a[a < 1e-3 * C] <- 0
+  a[a > C * (1 - 1e-3)] <- C
   M <- a > 0 & a < C
   b <- mean(t[M] - K[M, ] %*% (a * t))
   list(a = a, b = b)
@@ -285,11 +285,11 @@ learnr2::question(
 fit_svm <- function(X, t, C) {
   N <- nrow(X)
   K <- tcrossprod(X)
-  a <- solve.QP(Dmat = outer(t, t) * K + diag(1e-8, N), dvec = rep(1, N),
+  a <- solve.QP(Dmat = outer(t, t) * K + diag(1e-9, N), dvec = rep(1, N),
                 Amat = cbind(t, diag(N), -diag(N)),
                 bvec = c(0, rep(0, N), rep(-C, N)), meq = 1)$solution
-  a[a < 1e-6 * C] <- 0
-  a[a > C * (1 - 1e-6)] <- C
+  a[a < 1e-3 * C] <- 0
+  a[a > C * (1 - 1e-3)] <- C
   M <- a > 0 & a < C
   b <- mean(t[M] - K[M, ] %*% (a * t))
   list(a = a, b = b)
@@ -338,11 +338,11 @@ learnr2::question(
 fit_svm <- function(X, t, C) {
   N <- nrow(X)
   K <- tcrossprod(X)
-  a <- solve.QP(Dmat = outer(t, t) * K + diag(1e-8, N), dvec = rep(1, N),
+  a <- solve.QP(Dmat = outer(t, t) * K + diag(1e-9, N), dvec = rep(1, N),
                 Amat = cbind(t, diag(N), -diag(N)),
                 bvec = c(0, rep(0, N), rep(-C, N)), meq = 1)$solution
-  a[a < 1e-6 * C] <- 0
-  a[a > C * (1 - 1e-6)] <- C
+  a[a < 1e-3 * C] <- 0
+  a[a > C * (1 - 1e-3)] <- C
   M <- a > 0 & a < C
   b <- mean(t[M] - K[M, ] %*% (a * t))
   list(a = a, b = b, y = \(X_new) drop(tcrossprod(X_new, X) %*% (a * t)) + b)
@@ -390,11 +390,11 @@ learnr2::question(
 fit_svm <- function(X, t, C) {
   N <- nrow(X)
   K <- tcrossprod(X)
-  a <- solve.QP(Dmat = outer(t, t) * K + diag(1e-8, N), dvec = rep(1, N),
+  a <- solve.QP(Dmat = outer(t, t) * K + diag(1e-9, N), dvec = rep(1, N),
                 Amat = cbind(t, diag(N), -diag(N)),
                 bvec = c(0, rep(0, N), rep(-C, N)), meq = 1)$solution
-  a[a < 1e-6 * C] <- 0
-  a[a > C * (1 - 1e-6)] <- C
+  a[a < 1e-3 * C] <- 0
+  a[a > C * (1 - 1e-3)] <- C
   M <- a > 0 & a < C
   b <- mean(t[M] - K[M, ] %*% (a * t))
   list(a = a, b = b, y = \(X_new) drop(tcrossprod(X_new, X) %*% (a * t)) + b)
@@ -442,11 +442,11 @@ learnr2::question(
 fit_svm <- function(X, t, C) {
   N <- nrow(X)
   K <- tcrossprod(X)
-  a <- solve.QP(Dmat = outer(t, t) * K + diag(1e-8, N), dvec = rep(1, N),
+  a <- solve.QP(Dmat = outer(t, t) * K + diag(1e-9, N), dvec = rep(1, N),
                 Amat = cbind(t, diag(N), -diag(N)),
                 bvec = c(0, rep(0, N), rep(-C, N)), meq = 1)$solution
-  a[a < 1e-6 * C] <- 0
-  a[a > C * (1 - 1e-6)] <- C
+  a[a < 1e-3 * C] <- 0
+  a[a > C * (1 - 1e-3)] <- C
   M <- a > 0 & a < C
   b <- mean(t[M] - K[M, ] %*% (a * t))
   list(a = a, b = b, y = \(X_new) drop(tcrossprod(X_new, X) %*% (a * t)) + b)
@@ -466,7 +466,7 @@ tibble(C = c(0.01, 0.1, 1, 10, 100)) |>
 
 ###
 
-As $C$ falls from 100 to 0.01, the margin widens from 0.455 to 1.78 and the support vectors grow from 19 to 73, while test error stays between 7.5% and 8.6%. The book rewrites the soft-margin objective as the *hinge loss* $\sum_n [1 - y_n t_n]_+$ plus $\lambda\|\mathbf{w}\|^2$, with $\lambda = (2C)^{-1}$ (its (7.44)), so $C$ works like the inverse of a ridge penalty, and the hinge's flat stretch at zero is what lets most $a_n$ vanish.
+As $C$ falls from 100 to 0.01, the margin widens from 0.455 to 1.78 and the support vectors grow from 19 to 68, while test error stays between 7.6% and 8.6%. The book rewrites the soft-margin objective as the *hinge loss* $\sum_n [1 - y_n t_n]_+$ plus $\lambda\|\mathbf{w}\|^2$, with $\lambda = (2C)^{-1}$ (its (7.44)), so $C$ works like the inverse of a ridge penalty, and the hinge's flat stretch at zero is what lets most $a_n$ vanish.
 
 ### Exercise 9
 
@@ -494,11 +494,11 @@ learnr2::question(
 fit_svm <- function(X, t, C, kernel = tcrossprod) {
   N <- nrow(X)
   K <- kernel(X, X)
-  a <- solve.QP(Dmat = outer(t, t) * K + diag(1e-8, N), dvec = rep(1, N),
+  a <- solve.QP(Dmat = outer(t, t) * K + diag(1e-9, N), dvec = rep(1, N),
                 Amat = cbind(t, diag(N), -diag(N)),
                 bvec = c(0, rep(0, N), rep(-C, N)), meq = 1)$solution
-  a[a < 1e-6 * C] <- 0
-  a[a > C * (1 - 1e-6)] <- C
+  a[a < 1e-3 * C] <- 0
+  a[a > C * (1 - 1e-3)] <- C
   M <- a > 0 & a < C
   b <- mean(t[M] - K[M, ] %*% (a * t))
   list(a = a, b = b, y = \(X_new) drop(kernel(X_new, X) %*% (a * t)) + b)
@@ -549,11 +549,11 @@ learnr2::question(
 fit_svm <- function(X, t, C, kernel = tcrossprod) {
   N <- nrow(X)
   K <- kernel(X, X)
-  a <- solve.QP(Dmat = outer(t, t) * K + diag(1e-8, N), dvec = rep(1, N),
+  a <- solve.QP(Dmat = outer(t, t) * K + diag(1e-9, N), dvec = rep(1, N),
                 Amat = cbind(t, diag(N), -diag(N)),
                 bvec = c(0, rep(0, N), rep(-C, N)), meq = 1)$solution
-  a[a < 1e-6 * C] <- 0
-  a[a > C * (1 - 1e-6)] <- C
+  a[a < 1e-3 * C] <- 0
+  a[a > C * (1 - 1e-3)] <- C
   M <- a > 0 & a < C
   b <- mean(t[M] - K[M, ] %*% (a * t))
   list(a = a, b = b, y = \(X_new) drop(kernel(X_new, X) %*% (a * t)) + b)
@@ -605,11 +605,11 @@ learnr2::question(
 fit_svm <- function(X, t, C, kernel = tcrossprod) {
   N <- nrow(X)
   K <- kernel(X, X)
-  a <- solve.QP(Dmat = outer(t, t) * K + diag(1e-8, N), dvec = rep(1, N),
+  a <- solve.QP(Dmat = outer(t, t) * K + diag(1e-9, N), dvec = rep(1, N),
                 Amat = cbind(t, diag(N), -diag(N)),
                 bvec = c(0, rep(0, N), rep(-C, N)), meq = 1)$solution
-  a[a < 1e-6 * C] <- 0
-  a[a > C * (1 - 1e-6)] <- C
+  a[a < 1e-3 * C] <- 0
+  a[a > C * (1 - 1e-3)] <- C
   M <- a > 0 & a < C
   b <- mean(t[M] - K[M, ] %*% (a * t))
   list(a = a, b = b, y = \(X_new) drop(kernel(X_new, X) %*% (a * t)) + b)
@@ -669,11 +669,11 @@ learnr2::question(
 fit_svm <- function(X, t, C, kernel = tcrossprod) {
   N <- nrow(X)
   K <- kernel(X, X)
-  a <- solve.QP(Dmat = outer(t, t) * K + diag(1e-8, N), dvec = rep(1, N),
+  a <- solve.QP(Dmat = outer(t, t) * K + diag(1e-9, N), dvec = rep(1, N),
                 Amat = cbind(t, diag(N), -diag(N)),
                 bvec = c(0, rep(0, N), rep(-C, N)), meq = 1)$solution
-  a[a < 1e-6 * C] <- 0
-  a[a > C * (1 - 1e-6)] <- C
+  a[a < 1e-3 * C] <- 0
+  a[a > C * (1 - 1e-3)] <- C
   M <- a > 0 & a < C
   b <- mean(t[M] - K[M, ] %*% (a * t))
   list(a = a, b = b, y = \(X_new) drop(kernel(X_new, X) %*% (a * t)) + b)

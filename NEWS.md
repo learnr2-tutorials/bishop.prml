@@ -1,5 +1,10 @@
 # bishop.prml (development version)
 
+* Added the tutorial for Chapter 14, *Combining Models* (`combining-models`),
+  completing one tutorial per chapter of the book, and stabilized the
+  `quadprog::solve.QP()` ridge and bound tolerance in `sparse-kernel-machines`
+  across BLAS implementations.
+
 * Added the tutorial for Chapter 11, *Sampling Methods* (`sampling-methods`).
 
 * Added the tutorial for Chapter 10, *Approximate Inference* (`approximate-

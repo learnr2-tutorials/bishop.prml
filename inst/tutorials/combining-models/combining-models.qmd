@@ -1,0 +1,1913 @@
+---
+title: "Combining Models"
+subtitle: "Committees and AdaBoost with decision stumps, and trees, mixtures of linear regressions, and mixtures of experts."
+format: live-html
+engine: knitr
+toc: true
+toc-depth: 2
+learnr2:
+  ordering: 14
+---
+
+{{< include _extensions/r-wasm/live/_knitr.qmd >}}
+
+```{r}
+#| label: setup
+#| include: false
+library(tidyverse)
+library(rpart)
+knitr::opts_chunk$set(out.width = "90%")
+```
+
+## Student Information
+
+```{r}
+#| label: student-information-1
+#| echo: false
+learnr2::student_info()
+```
+
+## Introduction
+
+This tutorial covers Chapter 14: Combining Models from [*Pattern Recognition and Machine Learning*](https://www.microsoft.com/en-us/research/people/cmbishop/prml-book/) by Christopher M. Bishop. You will average bootstrap committees of stumps and trees, write AdaBoost in R to turn weak decision stumps into a curved classifier and test how mislabelled points pull on its exponential loss, and then fit a regression tree, a mixture of linear regressions by EM, and an input-gated mixture of experts to two crossing regimes.
+
+### Exercise 1
+
+You should be doing this tutorial in a repo named `combining-models`. If you are not, create one and then connect to it.
+
+Create a new file, `analysis.qmd`, with the title `"Combining Models"` and your name as the author. In a bash Terminal, render it:
+
+```bash
+quarto render analysis.qmd
+```
+
+Open `analysis.html` with Live Server (right-click it in the Explorer → **Open with Live Server**) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to "Render" when we want you to take these steps.
+
+Create a `.gitignore` with `analysis_files` followed by a blank line. Commit and push. Use AI however you like.
+
+If `show_file()` fails, it is probably because you have not yet loaded `library(learnr2)` in the R Terminal.
+
+In the R Terminal, run `show_file(".gitignore")`. CP/CR.
+
+```{r}
+#| label: introduction-1
+#| echo: false
+learnr2::question(
+  "You should be doing this tutorial in a repo named combining-models. If you are not, create one and then connect to it. Create a new file, analysis.qmd, with the title \"Combining Models\" and your name as the author. In a bash Terminal, render it: quarto render analysis.qmd Open analysis.html with Live Server (right-click it in the Explorer → Open with Live Server) and keep the tab open. It refreshes on every render. Going forward, we will just tell you to \"Render\" when we want you to take these steps. Create a .gitignore with analysis_files followed by a blank line. Commit and push. Use AI however you like. If show_file() fails, it is probably because you have not yet loaded library(learnr2) in the R Terminal. In the R Terminal, run show_file(\".gitignore\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+analysis_files
+```
+
+###
+
+Combining models is not the same as *Bayesian model averaging* (the book's Section 14.1). In Bayesian model averaging, $p(\mathbf{X}) = \sum_h p(\mathbf{X} \mid h)\,p(h)$ (the book's (14.6)) assumes one model $h$ produced the entire dataset and concentrates on that single model as $N$ grows, whereas a combined model gives each observation its own latent component $z_n$, as in $p(\mathbf{X}) = \prod_n \sum_{z_n} p(\mathbf{x}_n, z_n)$ (the book's (14.5)).
+
+### Exercise 2
+
+Add a chunk to `analysis.qmd` that loads the **[tidyverse](https://www.tidyverse.org/)** and **[rpart](https://cran.r-project.org/package=rpart)**, with `#| message: false` so the startup messages stay out of the rendered page. Add `execute: echo: false` to the YAML header. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: introduction-2
+#| echo: false
+learnr2::question(
+  "Add a chunk to analysis.qmd that loads the tidyverse and rpart, with #| message: false so the startup messages stay out of the rendered page. Add execute: echo: false to the YAML header. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+#| message: false
+library(tidyverse)
+library(rpart)
+```
+
+###
+
+**rpart** ships with R and fits classification and regression trees (CART), which you will check your own stumps and committees against. In larger projects, **[ranger](https://imbs-hl.github.io/ranger/)** and **[randomForest](https://cran.r-project.org/package=randomForest)** build bagged tree ensembles, **[xgboost](https://xgboost.readthedocs.io/)** and **[gbm](https://cran.r-project.org/package=gbm)** fit boosted trees, and **[flexmix](https://cran.r-project.org/package=flexmix)** fits mixtures of regressions by EM.
+
+## Committees and boosting
+
+A *committee* averages the predictions of $M$ models, while *boosting* trains weak classifiers one after another so each new classifier concentrates on the points the earlier ones missed. You will test both on a two-class problem in which one class sits between two clouds of the other.
+
+### Exercise 1
+
+Add a chunk with a function, `make_classes()`, that takes `N` and returns a tibble with columns `x1`, `x2`, and `t`. Let `t` alternate between `-1` and `1`. Draw a helper vector `lobe` of `N` values chosen at random from `-1` and `1` with equal probability, then draw `x1` and `x2` from Gaussians with standard deviation 0.5 and mean 0 when `t` is `-1` and `1.2 * lobe` when `t` is `1`. Set the seed to 1 and use `make_classes()` to make `train`, with 100 points, and `test`, with 1,000 points. Print `train`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: committees-and-boosting-1
+#| echo: false
+learnr2::question(
+  "Add a chunk with a function, make_classes(), that takes N and returns a tibble with columns x1, x2, and t. Let t alternate between -1 and 1. Draw a helper vector lobe of N values chosen at random from -1 and 1 with equal probability, then draw x1 and x2 from Gaussians with standard deviation 0.5 and mean 0 when t is -1 and 1.2 * lobe when t is 1. Set the seed to 1 and use make_classes() to make train, with 100 points, and test, with 1,000 points. Print train. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: committees-and-boosting-1-answer
+#| echo: true
+make_classes <- function(N) {
+  t <- rep(c(-1, 1), length.out = N)
+  lobe <- sample(c(-1, 1), N, replace = TRUE)
+  mu <- ifelse(t == -1, 0, 1.2 * lobe)
+  tibble(x1 = rnorm(N, mean = mu, sd = 0.5),
+         x2 = rnorm(N, mean = mu, sd = 0.5),
+         t = t)
+}
+
+set.seed(1)
+train <- make_classes(100)
+test <- make_classes(1000)
+
+train
+```
+
+###
+
+Like the synthetic classification data in the book's Appendix A, one class comes from a single Gaussian and the other from a mixture of two Gaussians. Class `-1` sits around the origin while class `1` splits into clouds around $(-1.2, -1.2)$ and $(1.2, 1.2)$, so the best classifier from the true densities still misclassifies 7.5% of `test`.
+
+### Exercise 2
+
+Add a new chunk that makes a scatter plot of `train`, with `x1` on the x-axis, `x2` on the y-axis, and the points colored by `factor(t)`. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: committees-and-boosting-2
+#| echo: false
+learnr2::question(
+  "Add a new chunk that makes a scatter plot of train, with x1 on the x-axis, x2 on the y-axis, and the points colored by factor(t). Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: committees-and-boosting-2-answer
+#| echo: true
+#| fig-alt: "Scatterplot of 100 training points, x2 against x1, colored by class -1 and 1. Class -1 forms a cluster around (0, 0), flanked by two clusters of class 1 at the lower left and upper right."
+ggplot(train, aes(x = x1, y = x2, color = factor(t))) +
+  geom_point()
+```
+
+###
+
+Class `-1` sits right between the two clouds of class `1`. Any single straight line, and in particular any vertical or horizontal cut, leaves one of the outer clouds on the same side as the middle cloud.
+
+### Exercise 3
+
+A *decision stump* is a one-split tree that predicts `sgn` when one input exceeds a threshold and `-sgn` otherwise. Fitting it means choosing the input (`x1` or `x2`), the threshold, and `sgn` in $\{-1, 1\}$ to minimize the weighted error $J_m = \sum_{n=1}^N w_n I(y_m(\mathbf{x}_n) \ne t_n)$ (the book's (14.15)).
+
+Replace the plot with two functions: `fit_stump(data, w)`, which defaults to equal weights $1/N$, searches midpoints between sorted unique values (plus one step below the minimum) on `x1` and `x2` and both signs, and returns a list holding `var`, `th`, `sgn`, and the normalized weighted error `err`, and `pred_stump(stump, data)`, which returns the stump's $\pm 1$ predictions. Fit a stump to `train` and show `var`, `th`, `sgn`, and its error rate on `train` and on `test`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: committees-and-boosting-3
+#| echo: false
+learnr2::question(
+  "A decision stump is a one-split tree that predicts sgn when one input exceeds a threshold and -sgn otherwise. Fitting it means choosing the input (x1 or x2), the threshold, and sgn in {-1, 1} to minimize the weighted error J_m = sum_n w_n I(y_m(x_n) != t_n) (the book's (14.15)). Replace the plot with two functions: fit_stump(data, w), which defaults to equal weights 1/N, searches midpoints between sorted unique values (plus one step below the minimum) on x1 and x2 and both signs, and returns a list holding var, th, sgn, and the normalized weighted error err, and pred_stump(stump, data), which returns the stump's +/-1 predictions. Fit a stump to train and show var, th, sgn, and its error rate on train and on test. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: committees-and-boosting-3-answer
+#| echo: true
+fit_stump <- function(data, w = rep(1 / nrow(data), nrow(data))) {
+  w <- w / sum(w)
+  best <- list(err = Inf)
+  for (var in c("x1", "x2")) {
+    x <- data[[var]]
+    ux <- sort(unique(x))
+    ths <- c(ux[1] - 1, (ux[-1] + ux[-length(ux)]) / 2)
+    for (th in ths) {
+      for (sgn in c(-1, 1)) {
+        pred <- ifelse(x > th, sgn, -sgn)
+        err <- sum(w * (pred != data$t))
+        if (err < best$err) best <- list(var = var, th = th, sgn = sgn, err = err)
+      }
+    }
+  }
+  best
+}
+
+pred_stump <- function(stump, data) {
+  ifelse(data[[stump$var]] > stump$th, stump$sgn, -stump$sgn)
+}
+
+s1 <- fit_stump(train)
+tibble(var = s1$var, th = s1$th, sgn = s1$sgn,
+       train_error = mean(pred_stump(s1, train) != train$t),
+       test_error = mean(pred_stump(s1, test) != test$t))
+```
+
+###
+
+The best stump cuts at $x_1 = 0.834$, sending the upper-right cloud to class `1` and lumping the lower-left cloud of class `1` in with class `-1`, for a 27% training error and 34.1% test error. A classifier only modestly better than a coin flip's 50% is what the boosting literature calls a *weak learner*.
+
+### Exercise 4
+
+Keep `fit_stump()` and `pred_stump()`. Below them, compare three trees on `train`: your stump, a one-split tree from **rpart** (`maxdepth = 1`, `minsplit = 2`, `cp = -1`), and an unpruned tree from **rpart** (`minsplit = 2`, `minbucket = 1`, `cp = 0`). Show a table with each model's number of leaves, training error, and test error. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: committees-and-boosting-4
+#| echo: false
+learnr2::question(
+  "Keep fit_stump() and pred_stump(). Below them, compare three trees on train: your stump, a one-split tree from rpart (maxdepth = 1, minsplit = 2, cp = -1), and an unpruned tree from rpart (minsplit = 2, minbucket = 1, cp = 0). Show a table with each model's number of leaves, training error, and test error. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: committees-and-boosting-4-answer
+#| echo: true
+fit_stump <- function(data, w = rep(1 / nrow(data), nrow(data))) {
+  w <- w / sum(w)
+  best <- list(err = Inf)
+  for (var in c("x1", "x2")) {
+    x <- data[[var]]
+    ux <- sort(unique(x))
+    ths <- c(ux[1] - 1, (ux[-1] + ux[-length(ux)]) / 2)
+    for (th in ths) {
+      for (sgn in c(-1, 1)) {
+        pred <- ifelse(x > th, sgn, -sgn)
+        err <- sum(w * (pred != data$t))
+        if (err < best$err) best <- list(var = var, th = th, sgn = sgn, err = err)
+      }
+    }
+  }
+  best
+}
+
+pred_stump <- function(stump, data) {
+  ifelse(data[[stump$var]] > stump$th, stump$sgn, -stump$sgn)
+}
+
+s1 <- fit_stump(train)
+rp_stump <- rpart(factor(t) ~ x1 + x2, data = train,
+                  control = rpart.control(maxdepth = 1, minsplit = 2, cp = -1))
+rp_full <- rpart(factor(t) ~ x1 + x2, data = train,
+                 control = rpart.control(minsplit = 2, minbucket = 1, cp = 0))
+pred_rp <- \(fit, d) as.numeric(as.character(predict(fit, d, type = "class")))
+
+tibble(
+  model = c("Error-rate stump", "Gini stump (rpart)", "Unpruned tree (rpart)"),
+  leaves = c(2L, sum(rp_stump$frame$var == "<leaf>"), sum(rp_full$frame$var == "<leaf>")),
+  train_error = c(mean(pred_stump(s1, train) != train$t),
+                  mean(pred_rp(rp_stump, train) != train$t),
+                  mean(pred_rp(rp_full, train) != train$t)),
+  test_error = c(mean(pred_stump(s1, test) != test$t),
+                 mean(pred_rp(rp_stump, test) != test$t),
+                 mean(pred_rp(rp_full, test) != test$t))
+)
+```
+
+###
+
+**rpart** grows splits using the Gini index $\sum_k p_{\tau k}(1 - p_{\tau k})$ (the book's (14.33)), which favors purer leaves even when two splits tie on error rate, and here it picks the same cut as `fit_stump()`. Growing all the way to 16 pure leaves drives training error to 0 and cuts test error to 13.5%, at the cost of high sensitivity to the training sample.
+
+### Exercise 5
+
+*Bootstrap aggregation*, or *bagging*, draws $M$ bootstrap datasets of size $N$ with replacement, fits a model $y_m(\mathbf{x})$ to each, and averages them: $y_{\text{COM}}(\mathbf{x}) = \frac{1}{M}\sum_{m=1}^M y_m(\mathbf{x})$ (the book's (14.7)), taking the sign of that average to classify (with ties given to `1`). If the models' errors had mean zero and were uncorrelated, the committee's squared error would drop to $E_{\text{COM}} = E_{\text{AV}} / M$ (the book's (14.14)).
+
+Keep `fit_stump()` and `pred_stump()`. Set the seed to 1, draw $M = 50$ bootstrap resamples of `train`, and fit both a stump (`fit_stump()`) and an unpruned **rpart** tree (`minsplit = 2`, `minbucket = 1`, `cp = 0`) to each resample, storing their predictions on `test`. Replace the table with one comparing the two learners on `test`: the average individual error rate `E_AV`, `E_AV / 50`, the committee's majority-vote error rate `E_COM`, and the mean pairwise correlation among the 50 vectors of errors `pred - test$t`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: committees-and-boosting-5
+#| echo: false
+learnr2::question(
+  "Bootstrap aggregation, or bagging, draws M bootstrap datasets of size N with replacement, fits a model y_m(x) to each, and averages them: y_COM(x) = (1/M) sum_m y_m(x) (the book's (14.7)), taking the sign of that average to classify (with ties given to 1). If the models' errors had mean zero and were uncorrelated, the committee's squared error would drop to E_COM = E_AV / M (the book's (14.14)). Keep fit_stump() and pred_stump(). Set the seed to 1, draw M = 50 bootstrap resamples of train, and fit both a stump (fit_stump()) and an unpruned rpart tree (minsplit = 2, minbucket = 1, cp = 0) to each resample, storing their predictions on test. Replace the table with one comparing the two learners on test: the average individual error rate E_AV, E_AV / 50, the committee's majority-vote error rate E_COM, and the mean pairwise correlation among the 50 vectors of errors pred - test$t. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: committees-and-boosting-5-answer
+#| echo: true
+fit_stump <- function(data, w = rep(1 / nrow(data), nrow(data))) {
+  w <- w / sum(w)
+  best <- list(err = Inf)
+  for (var in c("x1", "x2")) {
+    x <- data[[var]]
+    ux <- sort(unique(x))
+    ths <- c(ux[1] - 1, (ux[-1] + ux[-length(ux)]) / 2)
+    for (th in ths) {
+      for (sgn in c(-1, 1)) {
+        pred <- ifelse(x > th, sgn, -sgn)
+        err <- sum(w * (pred != data$t))
+        if (err < best$err) best <- list(var = var, th = th, sgn = sgn, err = err)
+      }
+    }
+  }
+  best
+}
+
+pred_stump <- function(stump, data) {
+  ifelse(data[[stump$var]] > stump$th, stump$sgn, -stump$sgn)
+}
+
+pred_rp <- \(fit, d) as.numeric(as.character(predict(fit, d, type = "class")))
+
+set.seed(1)
+stump_mat <- matrix(0, nrow(test), 50)
+tree_mat <- matrix(0, nrow(test), 50)
+for (m in 1:50) {
+  boot <- train[sample(nrow(train), replace = TRUE), ]
+  stump_mat[, m] <- pred_stump(fit_stump(boot), test)
+  fit_t <- rpart(factor(t) ~ x1 + x2, data = boot,
+                 control = rpart.control(minsplit = 2, minbucket = 1, cp = 0))
+  tree_mat[, m] <- pred_rp(fit_t, test)
+}
+
+summarize_bag <- function(P, learner) {
+  e_av <- mean(colMeans(P != test$t))
+  Cmat <- cor(P - test$t)
+  tibble(learner = learner,
+         E_AV = e_av,
+         E_AV_over_50 = e_av / 50,
+         E_COM = mean(ifelse(rowMeans(P) >= 0, 1, -1) != test$t),
+         error_cor = mean(Cmat[upper.tri(Cmat)]))
+}
+
+bind_rows(summarize_bag(stump_mat, "Decision stumps"),
+          summarize_bag(tree_mat, "Unpruned trees"))
+```
+
+###
+
+Bagging 50 unpruned trees cuts test error from an average of 16.0% (and 13.5% for a single tree on `train`) down to 11.9%, still far above $E_{\text{AV}} / 50 = 0.32\%$ because the bootstrap trees' errors correlate at 0.62. Bagging 50 stumps leaves test error stuck at 34.2%, essentially one stump's 34.1%, because averaging reduces variance rather than bias: no average of single cuts can carve out two separate clouds unless the cuts are coordinated.
+
+### Exercise 6
+
+*AdaBoost* coordinates those cuts by training $M$ base classifiers in sequence. Start with $w_n^{(1)} = 1/N$. In round $m$, fit $y_m(\mathbf{x})$ to minimize weighted error, compute $\epsilon_m = \sum_n w_n^{(m)} I(y_m(\mathbf{x}_n) \ne t_n) / \sum_n w_n^{(m)}$ (the book's (14.16)) and $\alpha_m = \ln\{(1 - \epsilon_m)/\epsilon_m\}$ (the book's (14.17)), and update $w_n^{(m+1)} = w_n^{(m)} \exp\{\alpha_m I(y_m(\mathbf{x}_n) \ne t_n)\}$ (the book's (14.18)). After $m$ rounds, $f_m(\mathbf{x}) = \frac{1}{2}\sum_{l=1}^m \alpha_l y_l(\mathbf{x})$ (the book's (14.21)), and its sign is the combined prediction $Y_m(\mathbf{x})$ (the book's (14.19)).
+
+Keep `fit_stump()` and `pred_stump()`. Add `adaboost(data, M)`, returning a list with `stumps`, `alpha`, `eps`, normalized final weights `w`, and an $N \times M$ matrix `W_hist` storing the normalized weights at the start of each round, plus `ab_score(fit, data, m)` returning $f_m(\mathbf{x})$. Run `adaboost(train, 50)` and show a table for $m = 1, 2, 3, 5, 10, 25, 50$ with $\epsilon_m$, $\alpha_m$, the exponential error $\sum_n \exp(-t_n f_m(\mathbf{x}_n))$ (the book's (14.20)), training error, and test error. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: committees-and-boosting-6
+#| echo: false
+learnr2::question(
+  "AdaBoost coordinates those cuts by training M base classifiers in sequence. Start with w_n^(1) = 1/N. In round m, fit y_m(x) to minimize weighted error, compute epsilon_m = sum_n w_n^(m) I(y_m(x_n) != t_n) / sum_n w_n^(m) (the book's (14.16)) and alpha_m = ln((1 - epsilon_m) / epsilon_m) (the book's (14.17)), and update w_n^(m+1) = w_n^(m) exp(alpha_m I(y_m(x_n) != t_n)) (the book's (14.18)). After m rounds, f_m(x) = (1/2) sum_(l=1)^m alpha_l y_l(x) (the book's (14.21)), and its sign is the combined prediction Y_m(x) (the book's (14.19)). Keep fit_stump() and pred_stump(). Add adaboost(data, M), returning a list with stumps, alpha, eps, normalized final weights w, and an N by M matrix W_hist storing the normalized weights at the start of each round, plus ab_score(fit, data, m) returning f_m(x). Run adaboost(train, 50) and show a table for m = 1, 2, 3, 5, 10, 25, 50 with epsilon_m, alpha_m, the exponential error sum_n exp(-t_n f_m(x_n)) (the book's (14.20)), training error, and test error. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: committees-and-boosting-6-answer
+#| echo: true
+fit_stump <- function(data, w = rep(1 / nrow(data), nrow(data))) {
+  w <- w / sum(w)
+  best <- list(err = Inf)
+  for (var in c("x1", "x2")) {
+    x <- data[[var]]
+    ux <- sort(unique(x))
+    ths <- c(ux[1] - 1, (ux[-1] + ux[-length(ux)]) / 2)
+    for (th in ths) {
+      for (sgn in c(-1, 1)) {
+        pred <- ifelse(x > th, sgn, -sgn)
+        err <- sum(w * (pred != data$t))
+        if (err < best$err) best <- list(var = var, th = th, sgn = sgn, err = err)
+      }
+    }
+  }
+  best
+}
+
+pred_stump <- function(stump, data) {
+  ifelse(data[[stump$var]] > stump$th, stump$sgn, -stump$sgn)
+}
+
+adaboost <- function(data, M) {
+  N <- nrow(data)
+  w <- rep(1 / N, N)
+  W_hist <- matrix(0, N, M)
+  stumps <- vector("list", M)
+  alpha <- numeric(M)
+  eps <- numeric(M)
+  for (m in seq_len(M)) {
+    W_hist[, m] <- w / sum(w)
+    st <- fit_stump(data, w)
+    ym <- pred_stump(st, data)
+    miss <- as.numeric(ym != data$t)
+    eps[m] <- sum(w * miss) / sum(w)
+    alpha[m] <- log((1 - eps[m]) / eps[m])
+    w <- w * exp(alpha[m] * miss)
+    stumps[[m]] <- st
+  }
+  list(stumps = stumps, alpha = alpha, eps = eps, w = w / sum(w), W_hist = W_hist)
+}
+
+ab_score <- function(fit, data, m = length(fit$alpha)) {
+  preds <- sapply(seq_len(m), \(l) pred_stump(fit$stumps[[l]], data))
+  drop(preds[, seq_len(m), drop = FALSE] %*% (fit$alpha[seq_len(m)] / 2))
+}
+
+ab <- adaboost(train, 50)
+
+tibble(m = c(1, 2, 3, 5, 10, 25, 50)) |>
+  mutate(epsilon = ab$eps[m],
+         alpha = ab$alpha[m],
+         exp_error = map_dbl(m, \(k) sum(exp(-train$t * ab_score(ab, train, k)))),
+         train_error = map_dbl(m, \(k) mean(sign(ab_score(ab, train, k)) != train$t)),
+         test_error = map_dbl(m, \(k) mean(sign(ab_score(ab, test, k)) != test$t)))
+```
+
+###
+
+Three stumps already cut test error from 34.1% to 18.5%, and 25 stumps bring it to 12.6%, even though later stumps face harder weighted subsets with $\epsilon_m$ above 0.41 and get smaller votes $\alpha_m$. Friedman, Hastie, and Tibshirani showed that AdaBoost minimizes the exponential error $\sum_n \exp(-t_n f_m(\mathbf{x}_n))$ one term at a time (the book's Section 14.3.1), which drops here from 88.8 at $m = 1$ to 24.4 at $m = 50$.
+
+### Exercise 7
+
+Keep the four functions and `ab`. Replace the table with a 2 by 2 plot showing $m = 1, 3, 10,$ and $50$. In each panel, plot `train` colored by `factor(t)` with point size mapped to the round's starting weight `ab$W_hist[, m]`, and draw the combined decision boundary $f_m(\mathbf{x}) = 0$ computed on a grid over `x1` and `x2` from -2.6 to 2.6. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: committees-and-boosting-7
+#| echo: false
+learnr2::question(
+  "Keep the four functions and ab. Replace the table with a 2 by 2 plot showing m = 1, 3, 10, and 50. In each panel, plot train colored by factor(t) with point size mapped to the round's starting weight ab$W_hist[, m], and draw the combined decision boundary f_m(x) = 0 computed on a grid over x1 and x2 from -2.6 to 2.6. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: committees-and-boosting-7-answer
+#| echo: true
+#| fig-alt: "Four scatterplots of the 100 training points colored by class, for m = 1, 3, 10, and 50 stumps, with point sizes showing data weights and black contours marking the AdaBoost decision boundary. At m = 1 the boundary is a single vertical line, by m = 3 it brackets the central class -1 cluster in an axis-aligned box, and by m = 10 and 50 it closes around the central cluster while points near the boundary grow largest."
+fit_stump <- function(data, w = rep(1 / nrow(data), nrow(data))) {
+  w <- w / sum(w)
+  best <- list(err = Inf)
+  for (var in c("x1", "x2")) {
+    x <- data[[var]]
+    ux <- sort(unique(x))
+    ths <- c(ux[1] - 1, (ux[-1] + ux[-length(ux)]) / 2)
+    for (th in ths) {
+      for (sgn in c(-1, 1)) {
+        pred <- ifelse(x > th, sgn, -sgn)
+        err <- sum(w * (pred != data$t))
+        if (err < best$err) best <- list(var = var, th = th, sgn = sgn, err = err)
+      }
+    }
+  }
+  best
+}
+
+pred_stump <- function(stump, data) {
+  ifelse(data[[stump$var]] > stump$th, stump$sgn, -stump$sgn)
+}
+
+adaboost <- function(data, M) {
+  N <- nrow(data)
+  w <- rep(1 / N, N)
+  W_hist <- matrix(0, N, M)
+  stumps <- vector("list", M)
+  alpha <- numeric(M)
+  eps <- numeric(M)
+  for (m in seq_len(M)) {
+    W_hist[, m] <- w / sum(w)
+    st <- fit_stump(data, w)
+    ym <- pred_stump(st, data)
+    miss <- as.numeric(ym != data$t)
+    eps[m] <- sum(w * miss) / sum(w)
+    alpha[m] <- log((1 - eps[m]) / eps[m])
+    w <- w * exp(alpha[m] * miss)
+    stumps[[m]] <- st
+  }
+  list(stumps = stumps, alpha = alpha, eps = eps, w = w / sum(w), W_hist = W_hist)
+}
+
+ab_score <- function(fit, data, m = length(fit$alpha)) {
+  preds <- sapply(seq_len(m), \(l) pred_stump(fit$stumps[[l]], data))
+  drop(preds[, seq_len(m), drop = FALSE] %*% (fit$alpha[seq_len(m)] / 2))
+}
+
+ab <- adaboost(train, 50)
+rounds <- c(1, 3, 10, 50)
+grid <- expand_grid(x1 = seq(-2.6, 2.6, length.out = 150),
+                    x2 = seq(-2.6, 2.6, length.out = 150))
+
+contours <- tibble(m = rounds) |>
+  mutate(surface = map(m, \(k) mutate(grid, f = ab_score(ab, grid, k)))) |>
+  unnest(surface)
+
+weighted_pts <- tibble(m = rounds) |>
+  mutate(pts = map(m, \(k) mutate(train, weight = ab$W_hist[, k]))) |>
+  unnest(pts)
+
+ggplot(contours, aes(x = x1, y = x2)) +
+  geom_point(data = weighted_pts, aes(color = factor(t), size = weight), alpha = 0.7) +
+  geom_contour(aes(z = f), breaks = 0, color = "black") +
+  scale_size_area(max_size = 6, guide = "none") +
+  facet_wrap(~ m, labeller = label_both)
+```
+
+###
+
+At $m = 1$ the boundary is a single vertical line and every point has weight 0.01, by $m = 3$ horizontal and vertical cuts already box in the middle cluster, and by $m = 50$ nearly all the weight sits on the handful of points where the classes overlap (as in the book's Figure 14.2).
+
+### Exercise 8
+
+Minimizing the expected exponential loss $\mathbb{E}[\exp\{-t\,y(\mathbf{x})\}]$ over all functions gives $y(\mathbf{x}) = \frac{1}{2}\ln\{p(t = 1 \mid \mathbf{x}) / p(t = -1 \mid \mathbf{x})\}$ (the book's (14.28)), half the log-odds, so $\sigma(2 f_m(\mathbf{x})) = 1 / \{1 + \exp(-2 f_m(\mathbf{x}))\}$ estimates $p(t = 1 \mid \mathbf{x})$.
+
+Keep the four functions and `ab`. Score `test` at $m = 25$, cut `test` into 5 equal-sized bins of $f_{25}(\mathbf{x})$ with `ntile()`, and show for each bin the number of points, the mean of $\sigma(2 f_{25}(\mathbf{x}))$, and the actual share of points with `t == 1`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: committees-and-boosting-8
+#| echo: false
+learnr2::question(
+  "Minimizing the expected exponential loss E[exp(-t y(x))] over all functions gives y(x) = (1/2) ln(p(t = 1 | x) / p(t = -1 | x)) (the book's (14.28)), half the log-odds, so sigma(2 f_m(x)) = 1 / (1 + exp(-2 f_m(x))) estimates p(t = 1 | x). Keep the four functions and ab. Score test at m = 25, cut test into 5 equal-sized bins of f_25(x) with ntile(), and show for each bin the number of points, the mean of sigma(2 f_25(x)), and the actual share of points with t == 1. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: committees-and-boosting-8-answer
+#| echo: true
+fit_stump <- function(data, w = rep(1 / nrow(data), nrow(data))) {
+  w <- w / sum(w)
+  best <- list(err = Inf)
+  for (var in c("x1", "x2")) {
+    x <- data[[var]]
+    ux <- sort(unique(x))
+    ths <- c(ux[1] - 1, (ux[-1] + ux[-length(ux)]) / 2)
+    for (th in ths) {
+      for (sgn in c(-1, 1)) {
+        pred <- ifelse(x > th, sgn, -sgn)
+        err <- sum(w * (pred != data$t))
+        if (err < best$err) best <- list(var = var, th = th, sgn = sgn, err = err)
+      }
+    }
+  }
+  best
+}
+
+pred_stump <- function(stump, data) {
+  ifelse(data[[stump$var]] > stump$th, stump$sgn, -stump$sgn)
+}
+
+adaboost <- function(data, M) {
+  N <- nrow(data)
+  w <- rep(1 / N, N)
+  W_hist <- matrix(0, N, M)
+  stumps <- vector("list", M)
+  alpha <- numeric(M)
+  eps <- numeric(M)
+  for (m in seq_len(M)) {
+    W_hist[, m] <- w / sum(w)
+    st <- fit_stump(data, w)
+    ym <- pred_stump(st, data)
+    miss <- as.numeric(ym != data$t)
+    eps[m] <- sum(w * miss) / sum(w)
+    alpha[m] <- log((1 - eps[m]) / eps[m])
+    w <- w * exp(alpha[m] * miss)
+    stumps[[m]] <- st
+  }
+  list(stumps = stumps, alpha = alpha, eps = eps, w = w / sum(w), W_hist = W_hist)
+}
+
+ab_score <- function(fit, data, m = length(fit$alpha)) {
+  preds <- sapply(seq_len(m), \(l) pred_stump(fit$stumps[[l]], data))
+  drop(preds[, seq_len(m), drop = FALSE] %*% (fit$alpha[seq_len(m)] / 2))
+}
+
+ab <- adaboost(train, 50)
+
+test |>
+  mutate(f = ab_score(ab, test, 25),
+         prob = plogis(2 * f),
+         bin = ntile(f, 5)) |>
+  summarize(n = n(), mean_prob = mean(prob), actual_share = mean(t == 1), .by = bin) |>
+  arrange(bin)
+```
+
+###
+
+Across the five bins, $\sigma(2 f_{25}(\mathbf{x}))$ rises from 0.014 to 0.982 while the observed share of class `1` rises from 0.040 to 0.990. Even so, $\exp(-t\,y)$ is not the negative log-likelihood of any normalized distribution over $t \in \{-1, 1\}$ (the book's Section 14.3.2), unlike the logistic cross-entropy $\ln(1 + \exp(-t\,y))$.
+
+### Exercise 9
+
+For large negative margins $t_n f_m(\mathbf{x}_n)$, cross-entropy grows linearly while $\exp(-t_n f_m(\mathbf{x}_n))$ grows exponentially (the book's Figure 14.3), which makes AdaBoost sensitive to mislabelled points.
+
+Keep the four functions. Set the seed to 1, pick 8 row indices of `train` at random with `sample(nrow(train), 8)`, flip the sign of `t` on those 8 rows to make `train_noisy`, and fit `ab_noisy <- adaboost(train_noisy, 50)`. Group the 100 rows by whether their label was flipped and show the count, the mean final weight `ab_noisy$w`, and the sum of final weights in each group. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: committees-and-boosting-9
+#| echo: false
+learnr2::question(
+  "For large negative margins t_n f_m(x_n), cross-entropy grows linearly while exp(-t_n f_m(x_n)) grows exponentially (the book's Figure 14.3), which makes AdaBoost sensitive to mislabelled points. Keep the four functions. Set the seed to 1, pick 8 row indices of train at random with sample(nrow(train), 8), flip the sign of t on those 8 rows to make train_noisy, and fit ab_noisy <- adaboost(train_noisy, 50). Group the 100 rows by whether their label was flipped and show the count, the mean final weight ab_noisy$w, and the sum of final weights in each group. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: committees-and-boosting-9-answer
+#| echo: true
+fit_stump <- function(data, w = rep(1 / nrow(data), nrow(data))) {
+  w <- w / sum(w)
+  best <- list(err = Inf)
+  for (var in c("x1", "x2")) {
+    x <- data[[var]]
+    ux <- sort(unique(x))
+    ths <- c(ux[1] - 1, (ux[-1] + ux[-length(ux)]) / 2)
+    for (th in ths) {
+      for (sgn in c(-1, 1)) {
+        pred <- ifelse(x > th, sgn, -sgn)
+        err <- sum(w * (pred != data$t))
+        if (err < best$err) best <- list(var = var, th = th, sgn = sgn, err = err)
+      }
+    }
+  }
+  best
+}
+
+pred_stump <- function(stump, data) {
+  ifelse(data[[stump$var]] > stump$th, stump$sgn, -stump$sgn)
+}
+
+adaboost <- function(data, M) {
+  N <- nrow(data)
+  w <- rep(1 / N, N)
+  W_hist <- matrix(0, N, M)
+  stumps <- vector("list", M)
+  alpha <- numeric(M)
+  eps <- numeric(M)
+  for (m in seq_len(M)) {
+    W_hist[, m] <- w / sum(w)
+    st <- fit_stump(data, w)
+    ym <- pred_stump(st, data)
+    miss <- as.numeric(ym != data$t)
+    eps[m] <- sum(w * miss) / sum(w)
+    alpha[m] <- log((1 - eps[m]) / eps[m])
+    w <- w * exp(alpha[m] * miss)
+    stumps[[m]] <- st
+  }
+  list(stumps = stumps, alpha = alpha, eps = eps, w = w / sum(w), W_hist = W_hist)
+}
+
+ab_score <- function(fit, data, m = length(fit$alpha)) {
+  preds <- sapply(seq_len(m), \(l) pred_stump(fit$stumps[[l]], data))
+  drop(preds[, seq_len(m), drop = FALSE] %*% (fit$alpha[seq_len(m)] / 2))
+}
+
+set.seed(1)
+flip <- sample(nrow(train), 8)
+train_noisy <- train |>
+  mutate(flipped = row_number() %in% flip,
+         t = ifelse(flipped, -t, t))
+
+ab_noisy <- adaboost(train_noisy, 50)
+
+train_noisy |>
+  mutate(final_w = ab_noisy$w) |>
+  summarize(n = n(), mean_w = mean(final_w), total_w = sum(final_w), .by = flipped)
+```
+
+###
+
+Those 8 flipped rows are only 8% of `train_noisy`, yet after 50 rounds they carry 22.3% of the total weight, an average weight of 0.0279 against 0.00845 for the 92 clean rows. Replacing exponential loss with cross-entropy or absolute error (the book's Figures 14.3 and 14.4) bounds how hard a single mislabelled point can pull on the next weak learner.
+
+### Exercise 10
+
+Keep the four functions, `ab`, and `ab_noisy`. Also set the seed to 1 and draw 50 bootstrap stumps on clean `train`, storing their `test` predictions so you can evaluate the majority vote of the first $m$ bagged stumps for $m = 1, \dots, 50$. Show a table for $m = 1, 3, 10, 25,$ and $50$ comparing test error on clean `test` across `Bagged stumps`, `AdaBoost`, and `AdaBoost (8% flipped labels)`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: committees-and-boosting-10
+#| echo: false
+learnr2::question(
+  "Keep the four functions, ab, and ab_noisy. Also set the seed to 1 and draw 50 bootstrap stumps on clean train, storing their test predictions so you can evaluate the majority vote of the first m bagged stumps for m = 1, ..., 50. Show a table for m = 1, 3, 10, 25, and 50 comparing test error on clean test across Bagged stumps, AdaBoost, and AdaBoost (8% flipped labels). Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: committees-and-boosting-10-answer
+#| echo: true
+fit_stump <- function(data, w = rep(1 / nrow(data), nrow(data))) {
+  w <- w / sum(w)
+  best <- list(err = Inf)
+  for (var in c("x1", "x2")) {
+    x <- data[[var]]
+    ux <- sort(unique(x))
+    ths <- c(ux[1] - 1, (ux[-1] + ux[-length(ux)]) / 2)
+    for (th in ths) {
+      for (sgn in c(-1, 1)) {
+        pred <- ifelse(x > th, sgn, -sgn)
+        err <- sum(w * (pred != data$t))
+        if (err < best$err) best <- list(var = var, th = th, sgn = sgn, err = err)
+      }
+    }
+  }
+  best
+}
+
+pred_stump <- function(stump, data) {
+  ifelse(data[[stump$var]] > stump$th, stump$sgn, -stump$sgn)
+}
+
+adaboost <- function(data, M) {
+  N <- nrow(data)
+  w <- rep(1 / N, N)
+  W_hist <- matrix(0, N, M)
+  stumps <- vector("list", M)
+  alpha <- numeric(M)
+  eps <- numeric(M)
+  for (m in seq_len(M)) {
+    W_hist[, m] <- w / sum(w)
+    st <- fit_stump(data, w)
+    ym <- pred_stump(st, data)
+    miss <- as.numeric(ym != data$t)
+    eps[m] <- sum(w * miss) / sum(w)
+    alpha[m] <- log((1 - eps[m]) / eps[m])
+    w <- w * exp(alpha[m] * miss)
+    stumps[[m]] <- st
+  }
+  list(stumps = stumps, alpha = alpha, eps = eps, w = w / sum(w), W_hist = W_hist)
+}
+
+ab_score <- function(fit, data, m = length(fit$alpha)) {
+  preds <- sapply(seq_len(m), \(l) pred_stump(fit$stumps[[l]], data))
+  drop(preds[, seq_len(m), drop = FALSE] %*% (fit$alpha[seq_len(m)] / 2))
+}
+
+ab <- adaboost(train, 50)
+
+set.seed(1)
+flip <- sample(nrow(train), 8)
+train_noisy <- train |>
+  mutate(t = ifelse(row_number() %in% flip, -t, t))
+ab_noisy <- adaboost(train_noisy, 50)
+
+set.seed(1)
+stump_mat <- replicate(50, pred_stump(fit_stump(train[sample(nrow(train), replace = TRUE), ]), test))
+
+tibble(m = c(1, 3, 10, 25, 50)) |>
+  mutate(
+    `Bagged stumps` = map_dbl(m, \(k) mean(ifelse(rowMeans(stump_mat[, 1:k, drop = FALSE]) >= 0, 1, -1) != test$t)),
+    `AdaBoost` = map_dbl(m, \(k) mean(sign(ab_score(ab, test, k)) != test$t)),
+    `AdaBoost (8% flipped labels)` = map_dbl(m, \(k) mean(sign(ab_score(ab, test, k)) != test$t))
+  )
+```
+
+###
+
+All three start at 34.1% test error on the first stump, after which bagged stumps never move while clean AdaBoost drops to 12.6% at $m = 25$ and noisy-label AdaBoost stays about two percentage points worse by $m = 50$.
+
+### Exercise 11
+
+Replace the table with a line plot of test error on `test` across every $m$ from 1 to 50 for those three ensembles, with one colored line per method. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: committees-and-boosting-11
+#| echo: false
+learnr2::question(
+  "Replace the table with a line plot of test error on test across every m from 1 to 50 for those three ensembles, with one colored line per method. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: committees-and-boosting-11-answer
+#| echo: true
+#| fig-alt: "Line chart of test error against the number of decision stumps m from 1 to 50 for three methods. Bagged stumps stay flat near 0.34 across all 50 rounds, while both AdaBoost curves plunge below 0.20 by m = 3 and settle near 0.13 to 0.15."
+fit_stump <- function(data, w = rep(1 / nrow(data), nrow(data))) {
+  w <- w / sum(w)
+  best <- list(err = Inf)
+  for (var in c("x1", "x2")) {
+    x <- data[[var]]
+    ux <- sort(unique(x))
+    ths <- c(ux[1] - 1, (ux[-1] + ux[-length(ux)]) / 2)
+    for (th in ths) {
+      for (sgn in c(-1, 1)) {
+        pred <- ifelse(x > th, sgn, -sgn)
+        err <- sum(w * (pred != data$t))
+        if (err < best$err) best <- list(var = var, th = th, sgn = sgn, err = err)
+      }
+    }
+  }
+  best
+}
+
+pred_stump <- function(stump, data) {
+  ifelse(data[[stump$var]] > stump$th, stump$sgn, -stump$sgn)
+}
+
+adaboost <- function(data, M) {
+  N <- nrow(data)
+  w <- rep(1 / N, N)
+  W_hist <- matrix(0, N, M)
+  stumps <- vector("list", M)
+  alpha <- numeric(M)
+  eps <- numeric(M)
+  for (m in seq_len(M)) {
+    W_hist[, m] <- w / sum(w)
+    st <- fit_stump(data, w)
+    ym <- pred_stump(st, data)
+    miss <- as.numeric(ym != data$t)
+    eps[m] <- sum(w * miss) / sum(w)
+    alpha[m] <- log((1 - eps[m]) / eps[m])
+    w <- w * exp(alpha[m] * miss)
+    stumps[[m]] <- st
+  }
+  list(stumps = stumps, alpha = alpha, eps = eps, w = w / sum(w), W_hist = W_hist)
+}
+
+ab_score <- function(fit, data, m = length(fit$alpha)) {
+  preds <- sapply(seq_len(m), \(l) pred_stump(fit$stumps[[l]], data))
+  drop(preds[, seq_len(m), drop = FALSE] %*% (fit$alpha[seq_len(m)] / 2))
+}
+
+ab <- adaboost(train, 50)
+
+set.seed(1)
+flip <- sample(nrow(train), 8)
+train_noisy <- train |>
+  mutate(t = ifelse(row_number() %in% flip, -t, t))
+ab_noisy <- adaboost(train_noisy, 50)
+
+set.seed(1)
+stump_mat <- replicate(50, pred_stump(fit_stump(train[sample(nrow(train), replace = TRUE), ]), test))
+
+tibble(m = 1:50) |>
+  mutate(
+    `Bagged stumps` = map_dbl(m, \(k) mean(ifelse(rowMeans(stump_mat[, 1:k, drop = FALSE]) >= 0, 1, -1) != test$t)),
+    `AdaBoost` = map_dbl(m, \(k) mean(sign(ab_score(ab, test, k)) != test$t)),
+    `AdaBoost (8% flipped labels)` = map_dbl(m, \(k) mean(sign(ab_score(ab_noisy, test, k)) != test$t))
+  ) |>
+  pivot_longer(-m, names_to = "method", values_to = "test_error") |>
+  ggplot(aes(x = m, y = test_error, color = method)) +
+  geom_line()
+```
+
+###
+
+Bagged stumps sit along a flat line near 34% for every $m$, while AdaBoost drops sharply on its third stump, the moment it has enough cuts to bracket the middle cluster on both sides.
+
+### Exercise 12
+
+Improve the plot. Add a dashed horizontal line at the Bayes error rate on `test` computed from the true Gaussian densities of the two classes. Format the y-axis as percentages, put the legend below the plot, and give it a minimal theme. Add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: committees-and-boosting-12
+#| echo: false
+learnr2::question(
+  "Improve the plot. Add a dashed horizontal line at the Bayes error rate on test computed from the true Gaussian densities of the two classes. Format the y-axis as percentages, put the legend below the plot, and give it a minimal theme. Add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: committees-and-boosting-12-answer
+#| echo: true
+#| fig-alt: "Line chart of test error rate as a percentage against the number of decision stumps from 1 to 50, with a dashed line at the 7.5% Bayes error rate. Bagging 50 stumps leaves test error stuck at 34.2%, while AdaBoost cuts it to 12.6%, with 8% flipped labels lifting later rounds to about 15%."
+fit_stump <- function(data, w = rep(1 / nrow(data), nrow(data))) {
+  w <- w / sum(w)
+  best <- list(err = Inf)
+  for (var in c("x1", "x2")) {
+    x <- data[[var]]
+    ux <- sort(unique(x))
+    ths <- c(ux[1] - 1, (ux[-1] + ux[-length(ux)]) / 2)
+    for (th in ths) {
+      for (sgn in c(-1, 1)) {
+        pred <- ifelse(x > th, sgn, -sgn)
+        err <- sum(w * (pred != data$t))
+        if (err < best$err) best <- list(var = var, th = th, sgn = sgn, err = err)
+      }
+    }
+  }
+  best
+}
+
+pred_stump <- function(stump, data) {
+  ifelse(data[[stump$var]] > stump$th, stump$sgn, -stump$sgn)
+}
+
+adaboost <- function(data, M) {
+  N <- nrow(data)
+  w <- rep(1 / N, N)
+  W_hist <- matrix(0, N, M)
+  stumps <- vector("list", M)
+  alpha <- numeric(M)
+  eps <- numeric(M)
+  for (m in seq_len(M)) {
+    W_hist[, m] <- w / sum(w)
+    st <- fit_stump(data, w)
+    ym <- pred_stump(st, data)
+    miss <- as.numeric(ym != data$t)
+    eps[m] <- sum(w * miss) / sum(w)
+    alpha[m] <- log((1 - eps[m]) / eps[m])
+    w <- w * exp(alpha[m] * miss)
+    stumps[[m]] <- st
+  }
+  list(stumps = stumps, alpha = alpha, eps = eps, w = w / sum(w), W_hist = W_hist)
+}
+
+ab_score <- function(fit, data, m = length(fit$alpha)) {
+  preds <- sapply(seq_len(m), \(l) pred_stump(fit$stumps[[l]], data))
+  drop(preds[, seq_len(m), drop = FALSE] %*% (fit$alpha[seq_len(m)] / 2))
+}
+
+ab <- adaboost(train, 50)
+
+set.seed(1)
+flip <- sample(nrow(train), 8)
+train_noisy <- train |>
+  mutate(t = ifelse(row_number() %in% flip, -t, t))
+ab_noisy <- adaboost(train_noisy, 50)
+
+set.seed(1)
+stump_mat <- replicate(50, pred_stump(fit_stump(train[sample(nrow(train), replace = TRUE), ]), test))
+
+p_minus <- dnorm(test$x1, 0, 0.5) * dnorm(test$x2, 0, 0.5)
+p_plus <- 0.5 * dnorm(test$x1, -1.2, 0.5) * dnorm(test$x2, -1.2, 0.5) +
+  0.5 * dnorm(test$x1, 1.2, 0.5) * dnorm(test$x2, 1.2, 0.5)
+bayes_err <- mean(ifelse(p_plus >= p_minus, 1, -1) != test$t)
+
+tibble(m = 1:50) |>
+  mutate(
+    `Bagged stumps` = map_dbl(m, \(k) mean(ifelse(rowMeans(stump_mat[, 1:k, drop = FALSE]) >= 0, 1, -1) != test$t)),
+    `AdaBoost` = map_dbl(m, \(k) mean(sign(ab_score(ab, test, k)) != test$t)),
+    `AdaBoost (8% flipped labels)` = map_dbl(m, \(k) mean(sign(ab_score(ab_noisy, test, k)) != test$t))
+  ) |>
+  pivot_longer(-m, names_to = "method", values_to = "test_error") |>
+  ggplot(aes(x = m, y = test_error, color = method)) +
+  geom_hline(yintercept = bayes_err, linetype = "dashed") +
+  geom_line(linewidth = 0.8) +
+  scale_y_continuous(labels = scales::label_percent()) +
+  theme_minimal() +
+  theme(legend.position = "bottom") +
+  labs(
+    title = "Test Error of Decision-Stump Ensembles by Number of Stumps",
+    subtitle = "Bagging 50 stumps stays stuck at 34.2% error, while AdaBoost cuts error\nto 12.6% by reweighting missed points (dashed line: 7.5% Bayes error)",
+    x = "Number of decision stumps (m)",
+    y = "Test error rate",
+    color = NULL,
+    caption = "Source: simulated two-class Gaussian mixture (100 training, 1,000 test points), seed 1"
+  )
+```
+
+###
+
+Viewing boosting as sequential optimization of an additive model (the book's Section 14.3.2) carries straight over to regression: under squared error, each new base learner simply fits the residuals $t_n - f_{m-1}(\mathbf{x}_n)$ left by the sum so far (Exercise 14.9).
+
+### Exercise 13
+
+Commit `analysis.qmd` with the message below, and push.
+
+```default
+Compare bagged committees and AdaBoost on decision stumps
+```
+
+In the bash Terminal, run `git log --oneline -3`. CP/CR.
+
+```{r}
+#| label: committees-and-boosting-13
+#| echo: false
+learnr2::question(
+  "Commit analysis.qmd with the message below, and push. Compare bagged committees and AdaBoost on decision stumps In the bash Terminal, run git log --oneline -3. CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+8c4e1a2 (HEAD -> main, origin/main) Compare bagged committees and AdaBoost on decision stumps
+3f9d2b0 Create analysis.qmd
+1a7b5c8 Initial commit
+```
+
+###
+
+Instead of averaging many models at every input, a decision tree picks a single local model for each region of input space, and a conditional mixture softens that hard split into probabilities.
+
+## Trees and mixtures of experts
+
+Decision trees partition input space with hard cuts and predict one mean per leaf, whereas a mixture of linear regressions blends $K$ lines probabilistically: $p(t \mid \mathbf{x}) = \sum_{k=1}^K \pi_k\,\mathcal{N}(t \mid \mathbf{w}_k^T\boldsymbol{\phi}(\mathbf{x}), \beta^{-1})$ (the book's (14.34)). Letting the mixing weights $\pi_k(\mathbf{x})$ also depend on $\mathbf{x}$ gives a *mixture of experts* (the book's (14.53)).
+
+### Exercise 1
+
+Start a new chunk with a function, `make_regimes()`, that takes `N`, spaces `x` evenly from `-1` to `1`, draws component `k` as `1` or `2` with probability $\sigma(4 x) = \text{plogis}(4 x)$ of component `2`, and sets `t` to $0.8 x + 0.6$ for component `1` and $-0.8 x - 0.4$ for component `2`, plus Gaussian noise with standard deviation 0.15. Set the seed to 1 and make `reg_train`, with 100 points, and `reg_test`, with 1,000 points. Print `reg_train`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: trees-and-mixtures-of-experts-1
+#| echo: false
+learnr2::question(
+  "Start a new chunk with a function, make_regimes(), that takes N, spaces x evenly from -1 to 1, draws component k as 1 or 2 with probability sigma(4 x) = plogis(4 x) of component 2, and sets t to 0.8 x + 0.6 for component 1 and -0.8 x - 0.4 for component 2, plus Gaussian noise with standard deviation 0.15. Set the seed to 1 and make reg_train, with 100 points, and reg_test, with 1,000 points. Print reg_train. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: trees-and-mixtures-of-experts-1-answer
+#| echo: true
+make_regimes <- function(N) {
+  x <- seq(-1, 1, length.out = N)
+  k <- rbinom(N, 1, plogis(4 * x)) + 1
+  mu <- ifelse(k == 1, 0.8 * x + 0.6, -0.8 * x - 0.4)
+  tibble(x = x, t = mu + rnorm(N, sd = 0.15))
+}
+
+set.seed(1)
+reg_train <- make_regimes(100)
+reg_test <- make_regimes(1000)
+
+reg_train
+```
+
+###
+
+Near $x = -1$, $\sigma(-4) = 0.018$, so nearly every point comes from the rising line $0.8 x + 0.6$. Near $x = 0$, both lines are equally active, and near $x = 1$ nearly every point comes from the falling line $-0.8 x - 0.4$.
+
+### Exercise 2
+
+Add a new chunk that makes a scatter plot of `reg_train`, with `x` on the x-axis and `t` on the y-axis. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: trees-and-mixtures-of-experts-2
+#| echo: false
+learnr2::question(
+  "Add a new chunk that makes a scatter plot of reg_train, with x on the x-axis and t on the y-axis. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: trees-and-mixtures-of-experts-2-answer
+#| echo: true
+#| fig-alt: "Scatterplot of 100 points, t against x from -1 to 1. On the left the points follow a rising straight line from about -0.2 up past 0.8, while around x = -0.3 a second falling branch appears near -0.2 and dominates the right half down to -1.2."
+ggplot(reg_train, aes(x = x, y = t)) +
+  geom_point()
+```
+
+###
+
+Around $x = 0$ the conditional distribution of $t$ given $x$ has two well-separated modes, near $0.6$ and $-0.4$, with an empty gap between them. Any model that predicts only a single conditional mean at each $x$ must put its prediction right in that empty gap where the branches overlap.
+
+### Exercise 3
+
+In a regression tree (the book's Section 14.4), each leaf $\tau$ predicts the sample average $y_\tau = \frac{1}{N_\tau}\sum_{x_n \in R_\tau} t_n$ (the book's (14.29)) and contributes $Q_\tau(T) = \sum_{x_n \in R_\tau} (t_n - y_\tau)^2$ (the book's (14.30)) to the residual sum of squares.
+
+Replace the plot with code that fits a single straight line `lm(t ~ x, data = reg_train)` and a regression tree `rpart(t ~ x, data = reg_train)`. Treating each model's Gaussian noise standard deviation as its root-mean-square residual on `reg_train`, show a table with each model's training RMS error, test RMS error on `reg_test`, and test Gaussian log-likelihood on `reg_test`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: trees-and-mixtures-of-experts-3
+#| echo: false
+learnr2::question(
+  "In a regression tree (the book's Section 14.4), each leaf tau predicts the sample average y_tau = (1/N_tau) sum_(x_n in R_tau) t_n (the book's (14.29)) and contributes Q_tau(T) = sum_(x_n in R_tau) (t_n - y_tau)^2 (the book's (14.30)) to the residual sum of squares. Replace the plot with code that fits a single straight line lm(t ~ x, data = reg_train) and a regression tree rpart(t ~ x, data = reg_train). Treating each model's Gaussian noise standard deviation as its root-mean-square residual on reg_train, show a table with each model's training RMS error, test RMS error on reg_test, and test Gaussian log-likelihood on reg_test. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: trees-and-mixtures-of-experts-3-answer
+#| echo: true
+lm_fit <- lm(t ~ x, data = reg_train)
+lm_sd <- sqrt(mean(residuals(lm_fit)^2))
+tree_fit <- rpart(t ~ x, data = reg_train)
+tree_sd <- sqrt(mean((predict(tree_fit, reg_train) - reg_train$t)^2))
+
+tibble(
+  model = c("Single line (lm)", "Regression tree (rpart)"),
+  train_rms = c(lm_sd, tree_sd),
+  test_rms = c(sqrt(mean((predict(lm_fit, reg_test) - reg_test$t)^2)),
+               sqrt(mean((predict(tree_fit, reg_test) - reg_test$t)^2))),
+  test_loglik = c(sum(dnorm(reg_test$t, predict(lm_fit, reg_test), lm_sd, log = TRUE)),
+                  sum(dnorm(reg_test$t, predict(tree_fit, reg_test), tree_sd, log = TRUE)))
+)
+```
+
+###
+
+Both models have test RMS errors near 0.5, more than triple the true 0.15 noise around each line, and test log-likelihoods of -746 and -717. Neither a single line nor piecewise-constant steps can give high density to two branches at the same $x$.
+
+### Exercise 4
+
+CART grows a large tree and prunes it by minimizing $C(T) = \sum_{\tau=1}^{|T|} Q_\tau(T) + \lambda |T|$ (the book's (14.31)), where $|T|$ is the number of leaves.
+
+Replace the code in that chunk so that it grows a deep tree on `reg_train` with `rpart(t ~ x, data = reg_train, control = rpart.control(minsplit = 4, cp = 0))` and prints the first 8 rows of its `cptable` as a tibble, adding a column `leaves = nsplit + 1`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: trees-and-mixtures-of-experts-4
+#| echo: false
+learnr2::question(
+  "CART grows a large tree and prunes it by minimizing C(T) = sum_tau Q_tau(T) + lambda |T| (the book's (14.31)), where |T| is the number of leaves. Replace the code in that chunk so that it grows a deep tree on reg_train with rpart(t ~ x, data = reg_train, control = rpart.control(minsplit = 4, cp = 0)) and prints the first 8 rows of its cptable as a tibble, adding a column leaves = nsplit + 1. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: trees-and-mixtures-of-experts-4-answer
+#| echo: true
+rpart(t ~ x, data = reg_train, control = rpart.control(minsplit = 4, cp = 0)) |>
+  pluck("cptable") |>
+  as_tibble() |>
+  mutate(leaves = nsplit + 1) |>
+  slice(1:8)
+```
+
+###
+
+**rpart** scales the root's sum of squares to 1, so its `CP` is $\lambda / Q_{\text{root}}$. Training `rel error` keeps falling past 10 leaves as the tree chops smooth slopes into narrow steps, while cross-validated `xerror` hits its minimum of 0.576 at just 3 leaves (`nsplit = 2`) and rises thereafter.
+
+### Exercise 5
+
+A mixture of $K = 2$ linear regressions models $p(t \mid \boldsymbol{\phi}, \boldsymbol{\theta}) = \sum_{k=1}^2 \pi_k\,\mathcal{N}(t \mid \mathbf{w}_k^T\boldsymbol{\phi}, \beta^{-1})$ (the book's (14.34)), with feature vector $\boldsymbol{\phi}(x) = (1, x)^T$. In the E step of EM, component $k$'s responsibility for point $n$ is $\gamma_{nk} = \pi_k \mathcal{N}(t_n \mid \mathbf{w}_k^T\boldsymbol{\phi}_n, \beta^{-1}) / \sum_j \pi_j \mathcal{N}(t_n \mid \mathbf{w}_j^T\boldsymbol{\phi}_n, \beta^{-1})$ (the book's (14.37)).
+
+Replace the code in that chunk with `e_step_lm(Phi, t_vec, pi_k, W, beta)`, returning a list with the $N \times 2$ responsibility matrix `gamma` and the log-likelihood $\sum_n \ln \sum_k \pi_k \mathcal{N}(t_n \mid \mathbf{w}_k^T\boldsymbol{\phi}_n, \beta^{-1})$ (the book's (14.35)). Test it on `reg_train` from initial values `pi_k = c(0.5, 0.5)`, `W = cbind(c(0, 1), c(0, -1))`, and `beta = 1 / var(reg_train$t)`, printing the log-likelihood and the column means of `gamma`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: trees-and-mixtures-of-experts-5
+#| echo: false
+learnr2::question(
+  "A mixture of K = 2 linear regressions models p(t | phi, theta) = sum_(k=1)^2 pi_k N(t | w_k^T phi, beta^-1) (the book's (14.34)), with feature vector phi(x) = (1, x)^T. In the E step of EM, component k's responsibility for point n is gamma_nk = pi_k N(t_n | w_k^T phi_n, beta^-1) / sum_j pi_j N(t_n | w_j^T phi_n, beta^-1) (the book's (14.37)). Replace the code in that chunk with e_step_lm(Phi, t_vec, pi_k, W, beta), returning a list with the N by 2 responsibility matrix gamma and the log-likelihood sum_n ln sum_k pi_k N(t_n | w_k^T phi_n, beta^-1) (the book's (14.35)). Test it on reg_train from initial values pi_k = c(0.5, 0.5), W = cbind(c(0, 1), c(0, -1)), and beta = 1 / var(reg_train$t), printing the log-likelihood and the column means of gamma. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: trees-and-mixtures-of-experts-5-answer
+#| echo: true
+e_step_lm <- function(Phi, t_vec, pi_k, W, beta) {
+  dens <- sapply(1:2, \(k) pi_k[k] * dnorm(t_vec, drop(Phi %*% W[, k]), sqrt(1 / beta)))
+  list(gamma = dens / rowSums(dens), loglik = sum(log(rowSums(dens))))
+}
+
+Phi <- cbind(1, reg_train$x)
+es <- e_step_lm(Phi, reg_train$t, c(0.5, 0.5), cbind(c(0, 1), c(0, -1)), 1 / var(reg_train$t))
+
+tibble(loglik = es$loglik, mean_gamma_1 = mean(es$gamma[, 1]), mean_gamma_2 = mean(es$gamma[, 2]))
+```
+
+###
+
+Those column means of $\gamma_{nk}$, 0.440 and 0.560, are already the M-step updates for $\pi_1$ and $\pi_2$ (the book's (14.38)), matching the unconditional Gaussian mixture update of Chapter 9.
+
+### Exercise 6
+
+In the M step, holding $\gamma_{nk}$ fixed decouples the two lines: each weight vector solves the weighted normal equations $\mathbf{w}_k = (\boldsymbol{\Phi}^T\mathbf{R}_k\boldsymbol{\Phi})^{-1}\boldsymbol{\Phi}^T\mathbf{R}_k\mathbf{t}$ with $\mathbf{R}_k = \text{diag}(\gamma_{nk})$ (the book's (14.42)), and the shared precision updates to $\beta^{-1} = \frac{1}{N}\sum_{n=1}^N \sum_{k=1}^2 \gamma_{nk}(t_n - \mathbf{w}_k^T\boldsymbol{\phi}_n)^2$ (the book's (14.44)).
+
+Keep `e_step_lm()`. Add `m_step_lm(Phi, t_vec, gamma)` returning `pi`, `W`, and `beta`. Run one E step and one M step from Exercise 5's starting values, and compare `W[, 1]` from `m_step_lm()` with the coefficients of `lm(t ~ x, data = reg_train, weights = es$gamma[, 1])`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: trees-and-mixtures-of-experts-6
+#| echo: false
+learnr2::question(
+  "In the M step, holding gamma_nk fixed decouples the two lines: each weight vector solves the weighted normal equations w_k = (Phi^T R_k Phi)^-1 Phi^T R_k t with R_k = diag(gamma_nk) (the book's (14.42)), and the shared precision updates to 1/beta = (1/N) sum_n sum_k gamma_nk (t_n - w_k^T phi_n)^2 (the book's (14.44)). Keep e_step_lm(). Add m_step_lm(Phi, t_vec, gamma) returning pi, W, and beta. Run one E step and one M step from Exercise 5's starting values, and compare W[, 1] from m_step_lm() with the coefficients of lm(t ~ x, data = reg_train, weights = es$gamma[, 1]). Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: trees-and-mixtures-of-experts-6-answer
+#| echo: true
+e_step_lm <- function(Phi, t_vec, pi_k, W, beta) {
+  dens <- sapply(1:2, \(k) pi_k[k] * dnorm(t_vec, drop(Phi %*% W[, k]), sqrt(1 / beta)))
+  list(gamma = dens / rowSums(dens), loglik = sum(log(rowSums(dens))))
+}
+
+m_step_lm <- function(Phi, t_vec, gamma) {
+  pi_k <- colMeans(gamma)
+  W <- sapply(1:2, \(k) drop(solve(crossprod(Phi, gamma[, k] * Phi), crossprod(Phi, gamma[, k] * t_vec))))
+  err2 <- sapply(1:2, \(k) (t_vec - drop(Phi %*% W[, k]))^2)
+  beta <- nrow(Phi) / sum(gamma * err2)
+  list(pi = pi_k, W = W, beta = beta)
+}
+
+Phi <- cbind(1, reg_train$x)
+es <- e_step_lm(Phi, reg_train$t, c(0.5, 0.5), cbind(c(0, 1), c(0, -1)), 1 / var(reg_train$t))
+ms <- m_step_lm(Phi, reg_train$t, es$gamma)
+
+tibble(term = c("intercept", "slope"),
+       matrix_m_step = ms$W[, 1],
+       weighted_lm = coef(lm(t ~ x, data = reg_train, weights = es$gamma[, 1])))
+```
+
+###
+
+Both give 0.3406332 and 0.6596320 to every printed digit. Each component fits the whole dataset by weighted least squares, treating $\beta \gamma_{nk}$ as the effective precision of point $n$ under line $k$.
+
+### Exercise 7
+
+Keep `e_step_lm()` and `m_step_lm()`. Add `fit_mix_lm(data, steps = 50)`, starting from `pi_k = c(0.5, 0.5)`, `W = cbind(c(0, 1), c(0, -1))`, and `beta = 1 / var(data$t)`, and returning `pi`, `W`, `beta`, the final `gamma`, and the vector `loglik` of length `steps + 1`. Fit `reg_train` for 50 iterations and print a table of the fitted `pi`, intercept, slope, and noise standard deviation $\beta^{-1/2}$ for each component, plus whether `loglik` never decreased. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: trees-and-mixtures-of-experts-7
+#| echo: false
+learnr2::question(
+  "Keep e_step_lm() and m_step_lm(). Add fit_mix_lm(data, steps = 50), starting from pi_k = c(0.5, 0.5), W = cbind(c(0, 1), c(0, -1)), and beta = 1 / var(data$t), and returning pi, W, beta, the final gamma, and the vector loglik of length steps + 1. Fit reg_train for 50 iterations and print a table of the fitted pi, intercept, slope, and noise standard deviation beta^(-1/2) for each component, plus whether loglik never decreased. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: trees-and-mixtures-of-experts-7-answer
+#| echo: true
+e_step_lm <- function(Phi, t_vec, pi_k, W, beta) {
+  dens <- sapply(1:2, \(k) pi_k[k] * dnorm(t_vec, drop(Phi %*% W[, k]), sqrt(1 / beta)))
+  list(gamma = dens / rowSums(dens), loglik = sum(log(rowSums(dens))))
+}
+
+m_step_lm <- function(Phi, t_vec, gamma) {
+  pi_k <- colMeans(gamma)
+  W <- sapply(1:2, \(k) drop(solve(crossprod(Phi, gamma[, k] * Phi), crossprod(Phi, gamma[, k] * t_vec))))
+  err2 <- sapply(1:2, \(k) (t_vec - drop(Phi %*% W[, k]))^2)
+  beta <- nrow(Phi) / sum(gamma * err2)
+  list(pi = pi_k, W = W, beta = beta)
+}
+
+fit_mix_lm <- function(data, steps = 50) {
+  Phi <- cbind(1, data$x)
+  pi_k <- c(0.5, 0.5)
+  W <- cbind(c(0, 1), c(0, -1))
+  beta <- 1 / var(data$t)
+  loglik <- numeric(steps)
+  for (s in seq_len(steps)) {
+    es <- e_step_lm(Phi, data$t, pi_k, W, beta)
+    loglik[s] <- es$loglik
+    ms <- m_step_lm(Phi, data$t, es$gamma)
+    pi_k <- ms$pi
+    W <- ms$W
+    beta <- ms$beta
+  }
+  es <- e_step_lm(Phi, data$t, pi_k, W, beta)
+  list(pi = pi_k, W = W, beta = beta, gamma = es$gamma, loglik = c(loglik, es$loglik))
+}
+
+mix_fit <- fit_mix_lm(reg_train, 50)
+
+tibble(component = 1:2,
+       pi = mix_fit$pi,
+       intercept = mix_fit$W[1, ],
+       slope = mix_fit$W[2, ],
+       sigma = sqrt(1 / mix_fit$beta),
+       monotone = all(diff(mix_fit$loglik) >= -1e-12))
+```
+
+###
+
+EM climbs at every step from a log-likelihood of -102.2 to +8.96, recovering $0.604 + 0.819 x$ and $-0.371 - 0.905 x$ (near the true $0.6 + 0.8 x$ and $-0.4 - 0.8 x$) with $\sigma = 0.132$. Yet `pi` is constant across $x$, giving the falling line 66.2% weight even at $x = -1$, where almost all the data belong to the rising line.
+
+### Exercise 8
+
+Keep `e_step_lm()`, `m_step_lm()`, `fit_mix_lm()`, and `mix_fit`. Group `reg_train` into four quarters of `x` (`cut_interval(x, 4)`), and compare the mean responsibility `mix_fit$gamma[, 2]` that component 2 actually takes in each quarter against the constant mixing weight `mix_fit$pi[2]` that the model predicts before seeing $t$. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: trees-and-mixtures-of-experts-8
+#| echo: false
+learnr2::question(
+  "Keep e_step_lm(), m_step_lm(), fit_mix_lm(), and mix_fit. Group reg_train into four quarters of x (cut_interval(x, 4)), and compare the mean responsibility mix_fit$gamma[, 2] that component 2 actually takes in each quarter against the constant mixing weight mix_fit$pi[2] that the model predicts before seeing t. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: trees-and-mixtures-of-experts-8-answer
+#| echo: true
+e_step_lm <- function(Phi, t_vec, pi_k, W, beta) {
+  dens <- sapply(1:2, \(k) pi_k[k] * dnorm(t_vec, drop(Phi %*% W[, k]), sqrt(1 / beta)))
+  list(gamma = dens / rowSums(dens), loglik = sum(log(rowSums(dens))))
+}
+
+m_step_lm <- function(Phi, t_vec, gamma) {
+  pi_k <- colMeans(gamma)
+  W <- sapply(1:2, \(k) drop(solve(crossprod(Phi, gamma[, k] * Phi), crossprod(Phi, gamma[, k] * t_vec))))
+  err2 <- sapply(1:2, \(k) (t_vec - drop(Phi %*% W[, k]))^2)
+  beta <- nrow(Phi) / sum(gamma * err2)
+  list(pi = pi_k, W = W, beta = beta)
+}
+
+fit_mix_lm <- function(data, steps = 50) {
+  Phi <- cbind(1, data$x)
+  pi_k <- c(0.5, 0.5)
+  W <- cbind(c(0, 1), c(0, -1))
+  beta <- 1 / var(data$t)
+  loglik <- numeric(steps)
+  for (s in seq_len(steps)) {
+    es <- e_step_lm(Phi, data$t, pi_k, W, beta)
+    loglik[s] <- es$loglik
+    ms <- m_step_lm(Phi, data$t, es$gamma)
+    pi_k <- ms$pi
+    W <- ms$W
+    beta <- ms$beta
+  }
+  es <- e_step_lm(Phi, data$t, pi_k, W, beta)
+  list(pi = pi_k, W = W, beta = beta, gamma = es$gamma, loglik = c(loglik, es$loglik))
+}
+
+mix_fit <- fit_mix_lm(reg_train, 50)
+
+reg_train |>
+  mutate(gamma_2 = mix_fit$gamma[, 2],
+         quarter = cut_interval(x, 4)) |>
+  summarize(n = n(),
+            mean_responsibility_2 = mean(gamma_2),
+            constant_pi_2 = mix_fit$pi[2],
+            .by = quarter)
+```
+
+###
+
+After seeing $t_n$, component 2's average responsibility climbs from 0.256 on $[-1, -0.5]$ to 0.999 on $[0.5, 1]$, yet before seeing $t_n$ the model assigns component 2 the same 0.662 prior at every $x$, putting two-thirds of its predictive mass in empty air on the left and a third in empty air on the right (the flaw the book notes at the end of Section 14.5.1).
+
+### Exercise 9
+
+A *mixture of experts* fixes that by making the mixing weights *gating functions* of the input: $p(t \mid \mathbf{x}) = \sum_{k=1}^K \pi_k(\mathbf{x})\,p_k(t \mid \mathbf{x})$ (the book's (14.53)). For $K = 2$, let $\pi_2(x) = \sigma(v_0 + v_1 x)$ and $\pi_1(x) = 1 - \pi_2(x)$. In the M step, maximizing $\sum_n \{\gamma_{n2}\ln\pi_2(x_n) + \gamma_{n1}\ln\pi_1(x_n)\}$ over $\mathbf{v} = (v_0, v_1)^T$ is logistic regression on the fractional responses $\gamma_{n2}$, solved by IRLS via `glm.fit(Phi, gamma[, 2], family = quasibinomial())$coefficients`.
+
+Keep `e_step_lm()`, `m_step_lm()`, and `fit_mix_lm()`. Add `fit_moe(data, steps = 50)`, starting from `v = c(0, 0)`, `W = cbind(c(0, 1), c(0, -1))`, and `beta = 1 / var(data$t)`, and fit it to `reg_train`. Print `v`, `W`, and $\beta^{-1/2}$. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: trees-and-mixtures-of-experts-9
+#| echo: false
+learnr2::question(
+  "A mixture of experts fixes that by making the mixing weights gating functions of the input: p(t | x) = sum_(k=1)^K pi_k(x) p_k(t | x) (the book's (14.53)). For K = 2, let pi_2(x) = sigma(v_0 + v_1 x) and pi_1(x) = 1 - pi_2(x). In the M step, maximizing sum_n (gamma_n2 ln pi_2(x_n) + gamma_n1 ln pi_1(x_n)) over v = (v_0, v_1)^T is logistic regression on the fractional responses gamma_n2, solved by IRLS via glm.fit(Phi, gamma[, 2], family = quasibinomial())$coefficients. Keep e_step_lm(), m_step_lm(), and fit_mix_lm(). Add fit_moe(data, steps = 50), starting from v = c(0, 0), W = cbind(c(0, 1), c(0, -1)), and beta = 1 / var(data$t), and fit it to reg_train. Print v, W, and beta^(-1/2). Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: trees-and-mixtures-of-experts-9-answer
+#| echo: true
+e_step_lm <- function(Phi, t_vec, pi_k, W, beta) {
+  dens <- sapply(1:2, \(k) pi_k[k] * dnorm(t_vec, drop(Phi %*% W[, k]), sqrt(1 / beta)))
+  list(gamma = dens / rowSums(dens), loglik = sum(log(rowSums(dens))))
+}
+
+m_step_lm <- function(Phi, t_vec, gamma) {
+  pi_k <- colMeans(gamma)
+  W <- sapply(1:2, \(k) drop(solve(crossprod(Phi, gamma[, k] * Phi), crossprod(Phi, gamma[, k] * t_vec))))
+  err2 <- sapply(1:2, \(k) (t_vec - drop(Phi %*% W[, k]))^2)
+  beta <- nrow(Phi) / sum(gamma * err2)
+  list(pi = pi_k, W = W, beta = beta)
+}
+
+fit_mix_lm <- function(data, steps = 50) {
+  Phi <- cbind(1, data$x)
+  pi_k <- c(0.5, 0.5)
+  W <- cbind(c(0, 1), c(0, -1))
+  beta <- 1 / var(data$t)
+  loglik <- numeric(steps)
+  for (s in seq_len(steps)) {
+    es <- e_step_lm(Phi, data$t, pi_k, W, beta)
+    loglik[s] <- es$loglik
+    ms <- m_step_lm(Phi, data$t, es$gamma)
+    pi_k <- ms$pi
+    W <- ms$W
+    beta <- ms$beta
+  }
+  es <- e_step_lm(Phi, data$t, pi_k, W, beta)
+  list(pi = pi_k, W = W, beta = beta, gamma = es$gamma, loglik = c(loglik, es$loglik))
+}
+
+fit_moe <- function(data, steps = 50) {
+  Phi <- cbind(1, data$x)
+  v <- c(0, 0)
+  W <- cbind(c(0, 1), c(0, -1))
+  beta <- 1 / var(data$t)
+  for (s in seq_len(steps)) {
+    p2 <- plogis(drop(Phi %*% v))
+    dens <- cbind(1 - p2, p2) *
+      sapply(1:2, \(k) dnorm(data$t, drop(Phi %*% W[, k]), sqrt(1 / beta)))
+    gamma <- dens / rowSums(dens)
+    v <- glm.fit(Phi, gamma[, 2], family = quasibinomial())$coefficients
+    W <- sapply(1:2, \(k) drop(solve(crossprod(Phi, gamma[, k] * Phi), crossprod(Phi, gamma[, k] * data$t))))
+    beta <- nrow(Phi) / sum(gamma * sapply(1:2, \(k) (data$t - drop(Phi %*% W[, k]))^2))
+  }
+  list(v = v, W = W, beta = beta)
+}
+
+moe_fit <- fit_moe(reg_train, 50)
+
+tibble(expert = 1:2,
+       intercept = moe_fit$W[1, ],
+       slope = moe_fit$W[2, ],
+       gate_v0 = moe_fit$v[1],
+       gate_v1 = moe_fit$v[2],
+       sigma = sqrt(1 / moe_fit$beta))
+```
+
+###
+
+The logistic gate recovers $v_0 = 0.662$ and $v_1 = 3.51$ (against the true 0 and 4), while the two linear experts sharpen to $0.600 + 0.790 x$ and $-0.356 - 0.938 x$ with $\sigma = 0.131$. Stacking multilevel logistic gates turns this model into the *hierarchical mixture of experts* (the book's Section 14.5.3), a probabilistic counterpart of a decision tree with soft, oblique splits.
+
+### Exercise 10
+
+Keep all four functions, `mix_fit`, and `moe_fit`, and also fit `lm_fit <- lm(t ~ x, data = reg_train)` and `tree_fit <- rpart(t ~ x, data = reg_train)`. Compare all four models on `reg_test`: the RMS error of each model's conditional mean $\mathbb{E}[t \mid x]$ (which for a mixture is $\sum_k \pi_k(x)\,\mathbf{w}_k^T\boldsymbol{\phi}(x)$, the book's Exercise 14.15) and the held-out log-likelihood $\sum_n \ln p(t_n \mid x_n)$ on `reg_test`. Render.
+
+In the R Terminal, run `show_file("analysis.qmd")`. CP/CR.
+
+```{r}
+#| label: trees-and-mixtures-of-experts-10
+#| echo: false
+learnr2::question(
+  "Keep all four functions, mix_fit, and moe_fit, and also fit lm_fit <- lm(t ~ x, data = reg_train) and tree_fit <- rpart(t ~ x, data = reg_train). Compare all four models on reg_test: the RMS error of each model's conditional mean E[t | x] (which for a mixture is sum_k pi_k(x) w_k^T phi(x), the book's Exercise 14.15) and the held-out log-likelihood sum_n ln p(t_n | x_n) on reg_test. Render. In the R Terminal, run show_file(\"analysis.qmd\"). CP/CR.",
+  type = "reflection",
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: trees-and-mixtures-of-experts-10-answer
+#| echo: true
+e_step_lm <- function(Phi, t_vec, pi_k, W, beta) {
+  dens <- sapply(1:2, \(k) pi_k[k] * dnorm(t_vec, drop(Phi %*% W[, k]), sqrt(1 / beta)))
+  list(gamma = dens / rowSums(dens), loglik = sum(log(rowSums(dens))))
+}
+
+m_step_lm <- function(Phi, t_vec, gamma) {
+  pi_k <- colMeans(gamma)
+  W <- sapply(1:2, \(k) drop(solve(crossprod(Phi, gamma[, k] * Phi), crossprod(Phi, gamma[, k] * t_vec))))
+  err2 <- sapply(1:2, \(k) (t_vec - drop(Phi %*% W[, k]))^2)
+  beta <- nrow(Phi) / sum(gamma * err2)
+  list(pi = pi_k, W = W, beta = beta)
+}
+
+fit_mix_lm <- function(data, steps = 50) {
+  Phi <- cbind(1, data$x)
+  pi_k <- c(0.5, 0.5)
+  W <- cbind(c(0, 1), c(0, -1))
+  beta <- 1 / var(data$t)
+  loglik <- numeric(steps)
+  for (s in seq_len(steps)) {
+    es <- e_step_lm(Phi, data$t, pi_k, W, beta)
+    loglik[s] <- es$loglik
+    ms <- m_step_lm(Phi, data$t, es$gamma)
+    pi_k <- ms$pi
+    W <- ms$W
+    beta <- ms$beta
+  }
+  es <- e_step_lm(Phi, data$t, pi_k, W, beta)
+  list(pi = pi_k, W = W, beta = beta, gamma = es$gamma, loglik = c(loglik, es$loglik))
+}
+
+fit_moe <- function(data, steps = 50) {
+  Phi <- cbind(1, data$x)
+  v <- c(0, 0)
+  W <- cbind(c(0, 1), c(0, -1))
+  beta <- 1 / var(data$t)
+  for (s in seq_len(steps)) {
+    p2 <- plogis(drop(Phi %*% v))
+    dens <- cbind(1 - p2, p2) *
+      sapply(1:2, \(k) dnorm(data$t, drop(Phi %*% W[, k]), sqrt(1 / beta)))
+    gamma <- dens / rowSums(dens)
+    v <- glm.fit(Phi, gamma[, 2], family = quasibinomial())$coefficients
+    W <- sapply(1:2, \(k) drop(solve(crossprod(Phi, gamma[, k] * Phi), crossprod(Phi, gamma[, k] * data$t))))
+    beta <- nrow(Phi) / sum(gamma * sapply(1:2, \(k) (data$t - drop(Phi %*% W[, k]))^2))
+  }
+  list(v = v, W = W, beta = beta)
+}
+
+lm_fit <- lm(t ~ x, data = reg_train)
+lm_sd <- sqrt(mean(residuals(lm_fit)^2))
+tree_fit <- rpart(t ~ x, data = reg_train)
+tree_sd <- sqrt(mean((predict(tree_fit, reg_train) - reg_train$t)^2))
+mix_fit <- fit_mix_lm(reg_train, 50)
+moe_fit <- fit_moe(reg_train, 50)
+
+Phi_te <- cbind(1, reg_test$x)
+p2_te <- plogis(drop(Phi_te %*% moe_fit$v))
+mix_mean <- drop(Phi_te %*% (mix_fit$W %*% mix_fit$pi))
+moe_mean <- (1 - p2_te) * drop(Phi_te %*% moe_fit$W[, 1]) + p2_te * drop(Phi_te %*% moe_fit$W[, 2])
+
+mix_ll <- sum(log(rowSums(sapply(1:2, \(k) mix_fit$pi[k] * dnorm(reg_test$t, drop(Phi_te %*% mix_fit$W[, k]), sqrt(1 / mix_fit$beta))))))
+moe_ll <- sum(log(rowSums(cbind(1 - p2_te, p2_te) * sapply(1:2, \(k) dnorm(reg_test$t, drop(Phi_te %*% moe_fit$W[, k]), sqrt(1 / moe_fit$beta))))))
+
+tibble(
+  model = c("Single line (lm)", "Regression tree (rpart)", "Mixture of lines", "Mixture of experts"),
+  test_rms = c(sqrt(mean((predict(lm_fit, reg_test) - reg_test$t)^2)),
+               sqrt(mean((predict(tree_fit, reg_test) - reg_test$t)^2)),
+               sqrt(mean((mix_mean - reg_test$t)^2)),
+               sqrt(mean((moe_mean - reg_test$t)^2))),
+  test_loglik = c(sum(dnorm(reg_test$t, predict(lm_fit, reg_test), lm_sd, log = TRUE)),
+                  sum(dnorm(reg_test$t, predict(tree_fit, reg_test), tree_sd, log = TRUE)),
+                  mix_ll, moe_ll)
+)
+```
+
+###
+
+Look at both columns together: the constant-weight mixture raises held-out log-likelihood by 588 units over `lm()` (-158 against -746), yet its conditional mean has *worse* RMS error (0.564 against 0.504) because fixed weights blend the two lines even at $x = \pm 1$. Letting the gate depend on $x$ lifts log-likelihood another 199 units, to +41.7, and gives the lowest RMS error too (0.434).
+
+### Exercise 11
+
+Replace the table with a 2 by 2 plot of the conditional predictive density $p(t \mid x)$ on a 100 by 100 grid (`x` from -1 to 1, `t` from -1.6 to 1.8) for `Single line`, `Regression tree`, `Mixture of lines`, and `Mixture of experts`, using `geom_contour_filled()` with `reg_train` overlaid as white points. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: trees-and-mixtures-of-experts-11
+#| echo: false
+learnr2::question(
+  "Replace the table with a 2 by 2 plot of the conditional predictive density p(t | x) on a 100 by 100 grid (x from -1 to 1, t from -1.6 to 1.8) for Single line, Regression tree, Mixture of lines, and Mixture of experts, using geom_contour_filled() with reg_train overlaid as white points. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: trees-and-mixtures-of-experts-11-answer
+#| echo: true
+#| fig-alt: "Four filled-contour plots of predictive density p(t | x) over x from -1 to 1 and t from -1.6 to 1.8, with white training points overlaid. Single line draws one broad downward band, Regression tree draws four flat step bands, Mixture of lines draws two crossing ridges across the entire x range, and Mixture of experts fades the upper rising ridge out and the lower falling ridge in as x increases."
+e_step_lm <- function(Phi, t_vec, pi_k, W, beta) {
+  dens <- sapply(1:2, \(k) pi_k[k] * dnorm(t_vec, drop(Phi %*% W[, k]), sqrt(1 / beta)))
+  list(gamma = dens / rowSums(dens), loglik = sum(log(rowSums(dens))))
+}
+
+m_step_lm <- function(Phi, t_vec, gamma) {
+  pi_k <- colMeans(gamma)
+  W <- sapply(1:2, \(k) drop(solve(crossprod(Phi, gamma[, k] * Phi), crossprod(Phi, gamma[, k] * t_vec))))
+  err2 <- sapply(1:2, \(k) (t_vec - drop(Phi %*% W[, k]))^2)
+  beta <- nrow(Phi) / sum(gamma * err2)
+  list(pi = pi_k, W = W, beta = beta)
+}
+
+fit_mix_lm <- function(data, steps = 50) {
+  Phi <- cbind(1, data$x)
+  pi_k <- c(0.5, 0.5)
+  W <- cbind(c(0, 1), c(0, -1))
+  beta <- 1 / var(data$t)
+  loglik <- numeric(steps)
+  for (s in seq_len(steps)) {
+    es <- e_step_lm(Phi, data$t, pi_k, W, beta)
+    loglik[s] <- es$loglik
+    ms <- m_step_lm(Phi, data$t, es$gamma)
+    pi_k <- ms$pi
+    W <- ms$W
+    beta <- ms$beta
+  }
+  es <- e_step_lm(Phi, data$t, pi_k, W, beta)
+  list(pi = pi_k, W = W, beta = beta, gamma = es$gamma, loglik = c(loglik, es$loglik))
+}
+
+fit_moe <- function(data, steps = 50) {
+  Phi <- cbind(1, data$x)
+  v <- c(0, 0)
+  W <- cbind(c(0, 1), c(0, -1))
+  beta <- 1 / var(data$t)
+  for (s in seq_len(steps)) {
+    p2 <- plogis(drop(Phi %*% v))
+    dens <- cbind(1 - p2, p2) *
+      sapply(1:2, \(k) dnorm(data$t, drop(Phi %*% W[, k]), sqrt(1 / beta)))
+    gamma <- dens / rowSums(dens)
+    v <- glm.fit(Phi, gamma[, 2], family = quasibinomial())$coefficients
+    W <- sapply(1:2, \(k) drop(solve(crossprod(Phi, gamma[, k] * Phi), crossprod(Phi, gamma[, k] * data$t))))
+    beta <- nrow(Phi) / sum(gamma * sapply(1:2, \(k) (data$t - drop(Phi %*% W[, k]))^2))
+  }
+  list(v = v, W = W, beta = beta)
+}
+
+lm_fit <- lm(t ~ x, data = reg_train)
+lm_sd <- sqrt(mean(residuals(lm_fit)^2))
+tree_fit <- rpart(t ~ x, data = reg_train)
+tree_sd <- sqrt(mean((predict(tree_fit, reg_train) - reg_train$t)^2))
+mix_fit <- fit_mix_lm(reg_train, 50)
+moe_fit <- fit_moe(reg_train, 50)
+
+grid <- expand_grid(x = seq(-1, 1, length.out = 100),
+                    t = seq(-1.6, 1.8, length.out = 100))
+Phi_g <- cbind(1, grid$x)
+p2_g <- plogis(drop(Phi_g %*% moe_fit$v))
+
+grid |>
+  mutate(
+    `Single line` = dnorm(t, predict(lm_fit, grid), lm_sd),
+    `Regression tree` = dnorm(t, predict(tree_fit, grid), tree_sd),
+    `Mixture of lines` = mix_fit$pi[1] * dnorm(t, drop(Phi_g %*% mix_fit$W[, 1]), sqrt(1 / mix_fit$beta)) +
+      mix_fit$pi[2] * dnorm(t, drop(Phi_g %*% mix_fit$W[, 2]), sqrt(1 / mix_fit$beta)),
+    `Mixture of experts` = (1 - p2_g) * dnorm(t, drop(Phi_g %*% moe_fit$W[, 1]), sqrt(1 / moe_fit$beta)) +
+      p2_g * dnorm(t, drop(Phi_g %*% moe_fit$W[, 2]), sqrt(1 / moe_fit$beta))
+  ) |>
+  pivot_longer(-c(x, t), names_to = "model", values_to = "density") |>
+  mutate(model = fct_inorder(model)) |>
+  ggplot(aes(x = x, y = t)) +
+  geom_contour_filled(aes(z = density), bins = 8, show.legend = FALSE) +
+  geom_point(data = reg_train, color = "white", size = 0.8) +
+  facet_wrap(~ model)
+```
+
+###
+
+Compare the bottom two panels (the counterpart of the book's Figure 14.9): `Mixture of lines` keeps a bright falling ridge at $x = -1$ and a rising ridge at $x = 1$ where no white points sit, while `Mixture of experts` shuts each branch off outside its domain.
+
+### Exercise 12
+
+Improve the plot. Label each panel with its held-out log-likelihood on `reg_test` (for example `"Mixture of experts (log-lik: 42)"`), give the plot a minimal theme, and add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render.
+
+Take a screenshot of the plot in your rendered page and paste it below.
+
+```{r}
+#| label: trees-and-mixtures-of-experts-12
+#| echo: false
+learnr2::question(
+  "Improve the plot. Label each panel with its held-out log-likelihood on reg_test (for example \"Mixture of experts (log-lik: 42)\"), give the plot a minimal theme, and add a title, axis labels, and a caption naming the data. Add a subtitle which states the main thing you learn from the plot. Render. Take a screenshot of the plot in your rendered page and paste it below.",
+  type = "reflection",
+  allow_image = TRUE,
+  allow_text = FALSE,
+  show_text = FALSE
+)
+```
+
+###
+
+```{r}
+#| label: trees-and-mixtures-of-experts-12-answer
+#| echo: true
+#| fig-alt: "Four filled-contour plots of predictive density p(t | x) with white training points overlaid, labeled Single line (log-lik: -746), Regression tree (log-lik: -717), Mixture of lines (log-lik: -158), and Mixture of experts (log-lik: 42). Only the mixture of experts captures both linear branches and fades each branch out where it has no data."
+e_step_lm <- function(Phi, t_vec, pi_k, W, beta) {
+  dens <- sapply(1:2, \(k) pi_k[k] * dnorm(t_vec, drop(Phi %*% W[, k]), sqrt(1 / beta)))
+  list(gamma = dens / rowSums(dens), loglik = sum(log(rowSums(dens))))
+}
+
+m_step_lm <- function(Phi, t_vec, gamma) {
+  pi_k <- colMeans(gamma)
+  W <- sapply(1:2, \(k) drop(solve(crossprod(Phi, gamma[, k] * Phi), crossprod(Phi, gamma[, k] * t_vec))))
+  err2 <- sapply(1:2, \(k) (t_vec - drop(Phi %*% W[, k]))^2)
+  beta <- nrow(Phi) / sum(gamma * err2)
+  list(pi = pi_k, W = W, beta = beta)
+}
+
+fit_mix_lm <- function(data, steps = 50) {
+  Phi <- cbind(1, data$x)
+  pi_k <- c(0.5, 0.5)
+  W <- cbind(c(0, 1), c(0, -1))
+  beta <- 1 / var(data$t)
+  loglik <- numeric(steps)
+  for (s in seq_len(steps)) {
+    es <- e_step_lm(Phi, data$t, pi_k, W, beta)
+    loglik[s] <- es$loglik
+    ms <- m_step_lm(Phi, data$t, es$gamma)
+    pi_k <- ms$pi
+    W <- ms$W
+    beta <- ms$beta
+  }
+  es <- e_step_lm(Phi, data$t, pi_k, W, beta)
+  list(pi = pi_k, W = W, beta = beta, gamma = es$gamma, loglik = c(loglik, es$loglik))
+}
+
+fit_moe <- function(data, steps = 50) {
+  Phi <- cbind(1, data$x)
+  v <- c(0, 0)
+  W <- cbind(c(0, 1), c(0, -1))
+  beta <- 1 / var(data$t)
+  for (s in seq_len(steps)) {
+    p2 <- plogis(drop(Phi %*% v))
+    dens <- cbind(1 - p2, p2) *
+      sapply(1:2, \(k) dnorm(data$t, drop(Phi %*% W[, k]), sqrt(1 / beta)))
+    gamma <- dens / rowSums(dens)
+    v <- glm.fit(Phi, gamma[, 2], family = quasibinomial())$coefficients
+    W <- sapply(1:2, \(k) drop(solve(crossprod(Phi, gamma[, k] * Phi), crossprod(Phi, gamma[, k] * data$t))))
+    beta <- nrow(Phi) / sum(gamma * sapply(1:2, \(k) (data$t - drop(Phi %*% W[, k]))^2))
+  }
+  list(v = v, W = W, beta = beta)
+}
+
+lm_fit <- lm(t ~ x, data = reg_train)
+lm_sd <- sqrt(mean(residuals(lm_fit)^2))
+tree_fit <- rpart(t ~ x, data = reg_train)
+tree_sd <- sqrt(mean((predict(tree_fit, reg_train) - reg_train$t)^2))
+mix_fit <- fit_mix_lm(reg_train, 50)
+moe_fit <- fit_moe(reg_train, 50)
+
+grid <- expand_grid(x = seq(-1, 1, length.out = 100),
+                    t = seq(-1.6, 1.8, length.out = 100))
+Phi_g <- cbind(1, grid$x)
+p2_g <- plogis(drop(Phi_g %*% moe_fit$v))
+
+grid |>
+  mutate(
+    `Single line (log-lik: -746)` = dnorm(t, predict(lm_fit, grid), lm_sd),
+    `Regression tree (log-lik: -717)` = dnorm(t, predict(tree_fit, grid), tree_sd),
+    `Mixture of lines (log-lik: -158)` =
+      mix_fit$pi[1] * dnorm(t, drop(Phi_g %*% mix_fit$W[, 1]), sqrt(1 / mix_fit$beta)) +
+      mix_fit$pi[2] * dnorm(t, drop(Phi_g %*% mix_fit$W[, 2]), sqrt(1 / mix_fit$beta)),
+    `Mixture of experts (log-lik: 42)` =
+      (1 - p2_g) * dnorm(t, drop(Phi_g %*% moe_fit$W[, 1]), sqrt(1 / moe_fit$beta)) +
+      p2_g * dnorm(t, drop(Phi_g %*% moe_fit$W[, 2]), sqrt(1 / moe_fit$beta))
+  ) |>
+  pivot_longer(-c(x, t), names_to = "model", values_to = "density") |>
+  mutate(model = fct_inorder(model)) |>
+  ggplot(aes(x = x, y = t)) +
+  geom_contour_filled(aes(z = density), bins = 8, show.legend = FALSE) +
+  geom_point(data = reg_train, color = "white", size = 0.8) +
+  facet_wrap(~ model) +
+  theme_minimal() +
+  labs(
+    title = "Predictive Conditional Density p(t | x) Across Four Regression Models",
+    subtitle = "A constant mixture captures both branches (-158 vs -746), and an input-dependent\nlogistic gate shuts off inactive branches to lift test log-likelihood to 42",
+    x = "Input x",
+    y = "Target t",
+    caption = "Source: simulated two-regime linear data (100 training, 1,000 test points), seed 1"
+  )
+```
+
+###
+
+Letting a neural network's shared hidden units output all the parameters $\pi_k(\mathbf{x})$, $\boldsymbol{\mu}_k(\mathbf{x})$, and $\sigma_k(\mathbf{x})$ turns a mixture of experts into the *mixture density network* of the book's Section 5.6, trading EM's convex M steps for nonlinear gates and experts.
+
+## Summary
+
+This tutorial covered Chapter 14: Combining Models from [*Pattern Recognition and Machine Learning*](https://www.microsoft.com/en-us/research/people/cmbishop/prml-book/) by Christopher M. Bishop. You have averaged bootstrap committees of stumps and trees, written AdaBoost in R to turn weak decision stumps into a curved classifier and tested how mislabelled points pull on its exponential loss, and fitted a regression tree, a mixture of linear regressions by EM, and an input-gated mixture of experts to two crossing regimes.
+
+For the additive-model view of boosting and for trees, bagging, and random forests, read Chapters 8, 9, 10, and 15 of [*The Elements of Statistical Learning*](https://hastie.su.domains/ElemStatLearn/) by Trevor Hastie, Robert Tibshirani, and Jerome Friedman, whose 2000 paper with Hastie and Tibshirani on additive logistic regression the chapter cites.
+
+### Exercise 1
+
+Render one last time. Your page should show your two finished plots. Commit and push.
+
+Open your repo on GitHub, click `analysis.qmd`, and paste the URL of that page below.
+
+```{r}
+#| label: summary-1
+#| echo: false
+learnr2::question(
+  "Render one last time. Your page should show your two finished plots. Commit and push. Open your repo on GitHub, click analysis.qmd, and paste the URL of that page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://github.com/your-github-username/combining-models/blob/main/analysis.qmd
+```
+
+###
+
+Replacing the Gaussian components of (14.34) with Bernoulli logistic models gives a *mixture of logistic regressions* $p(t \mid \boldsymbol{\phi}, \boldsymbol{\theta}) = \sum_k \pi_k y_k^t (1 - y_k)^{1 - t}$ (the book's (14.45)), whose M step fits each component's weights $\mathbf{w}_k$ separately by IRLS weighted by the responsibilities $\gamma_{nk}$ (the book's (14.51) and (14.52)).
+
+### Exercise 2
+
+Publish your analysis to GitHub Pages. In a bash Terminal, run:
+
+```bash
+quarto publish gh-pages analysis.qmd
+```
+
+Paste the URL of your published page below.
+
+```{r}
+#| label: summary-2
+#| echo: false
+learnr2::question(
+  "Publish your analysis to GitHub Pages. In a bash Terminal, run: quarto publish gh-pages analysis.qmd. Paste the URL of your published page below.",
+  type = "reflection_editable",
+  show_text = FALSE
+)
+```
+
+###
+
+```{.output}
+https://your-github-username.github.io/combining-models/
+```
+
+###
+
+Across all fourteen chapters, the same few building blocks recur: linear models in features, latent variables marginalized or inferred by EM, variational bounds, or Markov chain sampling, and likelihoods or posteriors checked on held-out data.
+
+## Your Answers
+
+```{r}
+#| label: your-answers-1
+#| echo: false
+learnr2::question(
+  "How many minutes, approximately, did it take you to complete this
+  tutorial? For example, an hour and a half would be 90 minutes.",
+  type = "reflection_editable",
+  validate = "integer"
+)
+```
+
+```{r}
+#| label: your-answers-2
+#| echo: false
+learnr2::download_answers_button(filename_prefix = "combining-models")
+```
