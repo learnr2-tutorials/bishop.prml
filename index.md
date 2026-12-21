@@ -191,3 +191,15 @@ Each is listed here when it is added.
   the Kalman filter beats every moving-average window, and that on the
   Nile the smoother sees the drop around 1899 coming years before the
   filter.
+- *Combining Models* (“combining-models”). Chapter 14: bootstrap
+  committees and AdaBoost written in plain R on decision stumps and
+  checked against **rpart**, then regression trees, mixtures of linear
+  regressions fitted by EM and checked against weighted
+  [`lm()`](https://rdrr.io/r/stats/lm.html), and mixtures of experts
+  with logistic gating. The first topic finds that bagging 50 decision
+  stumps leaves test error stuck at 34.2% while AdaBoost cuts it to
+  12.6%, and that flipping 8% of training labels concentrates 22.3% of
+  the final weight on those few rows. The second finds that a
+  constant-weight mixture of lines lifts test log-likelihood from -746
+  to -158 yet leaves two ridges where only one regime operates, and an
+  input-dependent logistic gate lifts test log-likelihood to 42.

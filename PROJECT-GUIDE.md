@@ -157,7 +157,8 @@ Each chapter’s tutorial:
   sign when the first row’s class is the negative one; kernlab’s
   `rbfdot(sigma)` plays the role of gamma, not of the book’s σ;
   [`quadprog::solve.QP`](https://rdrr.io/pkg/quadprog/man/solve.QP.html)
-  needs 1e-8 added to the diagonal. kernlab masks
+  needs 1e-9 added to the diagonal and a `1e-3 * C` snap tolerance at
+  the bounds. kernlab masks
   [`ggplot2::alpha`](https://scales.r-lib.org/reference/alpha.html) and
   [`purrr::cross`](https://purrr.tidyverse.org/reference/cross.html),
   and e1071 masks
@@ -273,6 +274,17 @@ each tutorial’s findings when it is pushed.
   Gaussian: Metropolis’s effective sample size peaks at a step of 2
   though acceptance falls; Gibbs follows n(1 - rho²)/(1 + rho²), from
   10,000 at rho = 0 to 125 at 0.99, about ten times Metropolis.
+- **Chapter 14.** Two-class Gaussian mixture (100 training, 1,000 test
+  points): bagging 50 unpruned trees cuts test error from 16.0% to
+  11.9%, while bagging 50 decision stumps stays stuck at 34.2% (error
+  correlation 0.58); AdaBoost on the same stumps cuts test error to
+  12.6% at m = 25 (Bayes error 7.5%), and flipping 8% of training labels
+  gives those 8 rows 22.3% of the final weight. Two linear regimes with
+  logistic switching: a constant-weight mixture of lines lifts test
+  log-likelihood from -746 ([`lm()`](https://rdrr.io/r/stats/lm.html))
+  and -717 (`rpart()`) to -158 while worsening conditional-mean RMS
+  error (0.564 vs 0.504), and a logistic-gated mixture of experts lifts
+  test log-likelihood to 41.7 and cuts RMS error to 0.434.
 
 ## Departures from the guide
 

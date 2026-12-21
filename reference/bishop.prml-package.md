@@ -73,6 +73,11 @@ using AI, and submit evidence of each step.
   models, forward-backward, Viterbi, Kalman filter and smoother, the
   Nile
 
+- **Combining Models** (combining-models): Chapter 14 — committees and
+  bagging, AdaBoost and exponential loss on decision stumps,
+  classification and regression trees, mixtures of linear regressions by
+  EM, mixtures of experts
+
 ## Running Tutorials
 
 To run a tutorial, use:
@@ -93,3 +98,8 @@ Useful links:
 
 **Maintainer**: David Kane <dave.kane@gmail.com>
 ([ORCID](https://orcid.org/0000-0002-6660-3934)) \[copyright holder\]
+
+Authors:
+
+- David Kane <dave.kane@gmail.com>
+  ([ORCID](https://orcid.org/0000-0002-6660-3934)) \[copyright holder\]
